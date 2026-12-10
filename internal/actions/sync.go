@@ -16,6 +16,7 @@ import (
 type SyncOptions struct {
 	ConfigPath string    // Path to the project's sync config file
 	GitRef     string    // Template ref to sync to; overrides the tracked ref
+	Inputs     []string  // Input values to change, each as "name=value"
 	Out        io.Writer // Destination for messages; defaults to os.Stdout
 }
 
@@ -23,6 +24,11 @@ type SyncOptions struct {
 // base is the template as last synced, ours is the project, theirs is the
 // template at the latest version of the tracked ref. The project is the
 // directory that holds the sync config file.
+//
+// Inputs changes the value of template inputs. The base is rendered with the
+// values the project had and theirs with the new values, so the change
+// reaches every place the template uses the input and merges with the
+// project's own edits like any other template change.
 //
 // A file that both the project and the template changed in the same place is
 // left with conflict markers around that place. Sync then records the new
@@ -57,10 +63,24 @@ func Sync(opts SyncOptions) error {
 		return fmt.Errorf("cannot sync with template %s: it is not a git repository with at least one commit", syncConfig.Source.TemplatePath)
 	}
 
-	configChanged, err := addNewInputs(templateDir.Path, syncConfig, opts.ConfigPath, out)
+	tmplConfig, err := config.ReadTemplateConfig(filepath.Join(templateDir.Path, config.TemplateConfigFileName))
+	if err != nil {
+		return fmt.Errorf("failed to read template config: %w", err)
+	}
+
+	configChanged := addNewInputs(tmplConfig, syncConfig, opts.ConfigPath, out)
+
+	// The base is rendered with the inputs as they were, the new template
+	// with the inputs as they will be.
+	baseInputs := make(map[string]string, len(syncConfig.Inputs))
+	for name, value := range syncConfig.Inputs {
+		baseInputs[name] = value
+	}
+	inputsChanged, err := changeInputs(tmplConfig, syncConfig, opts.Inputs, out)
 	if err != nil {
 		return err
 	}
+	configChanged = configChanged || inputsChanged
 
 	// Render the NEW template (at HEAD)
 	theirsTmpDir, err := os.MkdirTemp("", "sygkro-theirs-*")
@@ -84,7 +104,7 @@ func Sync(opts SyncOptions) error {
 		if err := git.GitCheckout(templateDir.Path, oldVersion); err != nil {
 			return fmt.Errorf("failed to checkout old template version %s: %w", oldVersion, err)
 		}
-		if err := git.RenderTemplateAtPath(templateDir.Path, baseTmpDir, syncConfig.Inputs); err != nil {
+		if err := git.RenderTemplateAtPath(templateDir.Path, baseTmpDir, baseInputs); err != nil {
 			return fmt.Errorf("failed to render old template: %w", err)
 		}
 	}
@@ -94,7 +114,7 @@ func Sync(opts SyncOptions) error {
 		return fmt.Errorf("failed to check for unresolved conflicts: %w", err)
 	}
 	if len(unresolved) > 0 {
-		return fmt.Errorf("cannot sync: resolve the conflict markers left by an earlier sync in %s", strings.Join(unresolved, ", "))
+		return fmt.Errorf("cannot sync: an earlier sync left conflicts in %s: resolve the conflict markers, and delete each %s file once you have dealt with it", strings.Join(unresolved, ", "), git.BinaryConflictSuffix)
 	}
 
 	// 3-way merge: base (old template) vs ours (project) vs theirs (new template)
@@ -119,7 +139,7 @@ func Sync(opts SyncOptions) error {
 		case git.MergeConflict:
 			conflicted = append(conflicted, f.RelPath)
 			if f.Binary {
-				fmt.Fprintf(out, "  conflict (binary file, kept the project's version): %s\n", f.RelPath)
+				fmt.Fprintf(out, "  conflict (binary file, kept the project's version; the template's version is in %s): %s\n", f.RelPath+git.BinaryConflictSuffix, f.RelPath)
 			} else {
 				fmt.Fprintf(out, "  conflict: %s\n", f.RelPath)
 			}
@@ -157,12 +177,7 @@ func Sync(opts SyncOptions) error {
 // that the project does not have yet, which happens when a template gains an
 // input after the project was created. Each takes the template's default. It
 // reports whether syncConfig was changed.
-func addNewInputs(templatePath string, syncConfig *config.SyncConfig, configPath string, out io.Writer) (bool, error) {
-	tmplConfig, err := config.ReadTemplateConfig(filepath.Join(templatePath, config.TemplateConfigFileName))
-	if err != nil {
-		return false, fmt.Errorf("failed to read template config: %w", err)
-	}
-
+func addNewInputs(tmplConfig *config.TemplateConfig, syncConfig *config.SyncConfig, configPath string, out io.Writer) bool {
 	var added []string
 	for name := range tmplConfig.Templating.Inputs {
 		if _, ok := syncConfig.Inputs[name]; !ok {
@@ -170,7 +185,7 @@ func addNewInputs(templatePath string, syncConfig *config.SyncConfig, configPath
 		}
 	}
 	if len(added) == 0 {
-		return false, nil
+		return false
 	}
 	sort.Strings(added)
 
@@ -183,5 +198,42 @@ func addNewInputs(templatePath string, syncConfig *config.SyncConfig, configPath
 		fmt.Fprintf(out, "  new template input %s set to its default %q (recorded in %s)\n", name, value, configPath)
 	}
 
-	return true, nil
+	return true
+}
+
+// changeInputs sets the inputs named in flags ("name=value") to their new
+// values in syncConfig. It is an error to name an input the template does not
+// define. It reports whether any value changed.
+func changeInputs(tmplConfig *config.TemplateConfig, syncConfig *config.SyncConfig, flags []string, out io.Writer) (bool, error) {
+	provided, err := parseInputFlags(flags)
+	if err != nil {
+		return false, err
+	}
+
+	names := make([]string, 0, len(provided))
+	var unknown []string
+	for name := range provided {
+		if _, ok := tmplConfig.Templating.Inputs[name]; !ok {
+			unknown = append(unknown, name)
+		}
+		names = append(names, name)
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return false, fmt.Errorf("the template does not define the input %s", strings.Join(unknown, ", "))
+	}
+	sort.Strings(names)
+
+	changed := false
+	for _, name := range names {
+		old, value := syncConfig.Inputs[name], provided[name]
+		if old == value {
+			continue
+		}
+		syncConfig.Inputs[name] = value
+		changed = true
+		fmt.Fprintf(out, "  input %s changed from %q to %q\n", name, old, value)
+	}
+
+	return changed, nil
 }

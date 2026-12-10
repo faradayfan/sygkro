@@ -25,7 +25,9 @@ type MergeFileResult struct {
 	RelPath string      // Relative path within the project
 	Status  MergeStatus // Outcome of the merge
 	// Binary is set on a conflict in a file that is not text. Such a file
-	// cannot hold conflict markers, so the project's version is kept as is.
+	// cannot hold conflict markers, so the project's version is kept as is
+	// and the template's version is written next to it, with
+	// BinaryConflictSuffix added to its name.
 	Binary bool
 }
 
@@ -321,7 +323,8 @@ func mergeFileWithEmptyBase(oursPath, theirsPath string) ([]byte, bool, error) {
 // For clean merges, the project file is overwritten with the merged content.
 // For conflicts, the project file is overwritten with the merged content,
 // which holds conflict markers around each region that could not be merged.
-// A conflicting binary file is left as the project has it.
+// A conflicting binary file is left as the project has it, and the template's
+// version is written next to it with BinaryConflictSuffix added to its name.
 // For new files, the file is created from the template, with its mode.
 // For deleted files, no action is taken (only reported).
 func ApplyMerge(projectDir, baseDir, theirsDir string, result *MergeResult) error {
@@ -333,7 +336,16 @@ func ApplyMerge(projectDir, baseDir, theirsDir string, result *MergeResult) erro
 		switch f.Status {
 		case MergeClean, MergeConflict:
 			if f.Binary {
-				// Kept as the project has it
+				// The project's file is kept as it is. The template's
+				// version goes next to it so the conflict stays visible
+				// until someone resolves it.
+				content, err := os.ReadFile(theirsPath)
+				if err != nil {
+					return fmt.Errorf("failed to read template file %s: %w", f.RelPath, err)
+				}
+				if err := os.WriteFile(projectPath+BinaryConflictSuffix, content, 0644); err != nil {
+					return fmt.Errorf("failed to write %s: %w", f.RelPath+BinaryConflictSuffix, err)
+				}
 				continue
 			}
 
@@ -418,9 +430,14 @@ const (
 	conflictEndMarker   = ">>>>>>> template"
 )
 
-// UnresolvedConflicts returns the project files, among those the template
-// manages at either version, that still hold conflict markers from an earlier
-// sync. Paths are relative to oursDir and sorted.
+// BinaryConflictSuffix is added to the name of a binary file to name the copy
+// of the template's version that sync leaves next to it on a conflict.
+const BinaryConflictSuffix = ".sygkro-template"
+
+// UnresolvedConflicts returns what an earlier sync left unresolved among the
+// files the template manages at either version: project files that still hold
+// conflict markers, and the template's copies of binary files that conflicted.
+// Paths are relative to oursDir and sorted.
 func UnresolvedConflicts(baseDir, oursDir, theirsDir string) ([]string, error) {
 	managed := make(map[string]bool)
 	for _, dir := range []string{baseDir, theirsDir} {
@@ -435,6 +452,10 @@ func UnresolvedConflicts(baseDir, oursDir, theirsDir string) ([]string, error) {
 
 	var unresolved []string
 	for relPath := range managed {
+		if fileExists(filepath.Join(oursDir, relPath+BinaryConflictSuffix)) {
+			unresolved = append(unresolved, relPath+BinaryConflictSuffix)
+		}
+
 		content, err := os.ReadFile(filepath.Join(oursDir, relPath))
 		if err != nil {
 			if os.IsNotExist(err) {

@@ -158,11 +158,19 @@ What sync does with each file:
   ```
 
   Edit the file to resolve the conflict, as you would after a `git merge`. The new template version is already recorded, so resolving the markers completes the sync. Sync will not run again while a file still holds these markers.
-- **A binary file changed in both:** reported as a conflict, and your version is kept.
+- **A binary file changed in both:** reported as a conflict. Your version is kept, and the template's version is written next to it as `<file>.sygkro-template`. Keep the one you want under the original name and delete the `.sygkro-template` file. Sync will not run again while that file exists.
 - **New in the template:** added to your project, with its file mode.
 - **Deleted in the template:** reported, and kept in your project.
 
 If the template has gained an input since your project was created, sync gives it the template's default, records it in `.sygkro.sync.yaml` and tells you. Use `--git-ref` to sync to another branch, tag or commit, and `--config` to sync a project other than the one in the current directory.
+
+To change the value of an input after the project was created, pass it to sync:
+
+```bash
+sygkro project sync --input name="New Name"
+```
+
+Sync re-renders the template with the new value, merges the result into your project like any other template change, and records the new value in `.sygkro.sync.yaml`. Editing the value in `.sygkro.sync.yaml` by hand does not re-render anything. If the input is used in a file or directory name, the files are added under the new name and the ones under the old name are kept for you to remove.
 
 ## Writing a template
 
@@ -230,7 +238,7 @@ inputs:
   slug: my-app
 ```
 
-`sygkro project sync` updates `template_version`. The inputs are the values the project was created with.
+`sygkro project sync` updates `template_version`. The inputs are the values the project is rendered with; change one with `sygkro project sync --input name=value`, not by editing this file.
 
 ## Contributing
 

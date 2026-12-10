@@ -186,10 +186,122 @@ func TestSync_BinaryFileChangedOnBothSidesIsAConflictThatKeepsTheProjectFile(t *
 
 	res := p.Sync().RequireError()
 
-	res.AssertStdoutContains("conflict (binary file, kept the project's version): logo.png")
+	res.AssertStdoutContains("conflict (binary file, kept the project's version; the template's version is in logo.png.sygkro-template): logo.png")
 	if got := p.ReadFile("logo.png"); string(got) != string(binary("mine")) {
 		t.Errorf("logo.png = %q, want the project's bytes %q", got, binary("mine"))
 	}
+	if got := p.ReadFile("logo.png.sygkro-template"); string(got) != string(binary("v2")) {
+		t.Errorf("logo.png.sygkro-template = %q, want the template's bytes %q", got, binary("v2"))
+	}
+}
+
+func TestSync_RefusesToRunWhileABinaryConflictIsUnresolved(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"other.txt": "one\n"})
+	tpl.WriteFile("logo.png", binary("v1"), 0644)
+	tpl.Commit("add logo", nil)
+	p := testutil.Create(t, tpl)
+	p.WriteFile("logo.png", binary("mine"), 0644)
+	tpl.WriteFile("logo.png", binary("v2"), 0644)
+	tpl.Commit("new logo", nil)
+	p.Sync().RequireError()
+	tpl.Commit("v3", testutil.Files{"other.txt": "two\n"})
+
+	res := p.Sync().RequireError()
+
+	if !strings.Contains(res.Err.Error(), "logo.png.sygkro-template") {
+		t.Errorf("error does not name the file left by the binary conflict: %v", res.Err)
+	}
+	p.AssertFile("other.txt", "one\n")
+}
+
+func TestSync_RunsAgainOnceABinaryConflictIsResolved(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"other.txt": "one\n"})
+	tpl.WriteFile("logo.png", binary("v1"), 0644)
+	tpl.Commit("add logo", nil)
+	p := testutil.Create(t, tpl)
+	p.WriteFile("logo.png", binary("mine"), 0644)
+	tpl.WriteFile("logo.png", binary("v2"), 0644)
+	tpl.Commit("new logo", nil)
+	p.Sync().RequireError()
+	tpl.Commit("v3", testutil.Files{"other.txt": "two\n"})
+
+	p.Remove("logo.png.sygkro-template")
+	p.Sync().RequireOK()
+
+	p.AssertFile("other.txt", "two\n")
+	if got := p.ReadFile("logo.png"); string(got) != string(binary("mine")) {
+		t.Errorf("logo.png = %q, want the project's bytes %q", got, binary("mine"))
+	}
+}
+
+func TestSync_InputFlagRerendersWithTheNewValue(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "top\nname: {{ .name }}\nl3\nl4\nl5\nl6\nl7\nbottom\n"})
+	p := testutil.Create(t, tpl)
+	p.Write("app.txt", "top\nname: My App\nl3\nl4\nl5\nl6\nl7\nbottom-mine\n")
+
+	res := p.Sync("--input", "name=Renamed").RequireOK()
+
+	res.AssertStdoutContains(`input name changed from "My App" to "Renamed"`)
+	p.AssertFile("app.txt", "top\nname: Renamed\nl3\nl4\nl5\nl6\nl7\nbottom-mine\n")
+	if got := p.SyncConfig().Inputs["name"]; got != "Renamed" {
+		t.Errorf("recorded input name = %q, want %q", got, "Renamed")
+	}
+}
+
+func TestSync_InputFlagAppliesTogetherWithTemplateChanges(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "name: {{ .name }}\n", "other.txt": "one\n"})
+	p := testutil.Create(t, tpl)
+	tpl.Commit("v2", testutil.Files{"other.txt": "two\n"})
+
+	p.Sync("--input", "name=Renamed").RequireOK()
+
+	p.AssertFile("app.txt", "name: Renamed\n")
+	p.AssertFile("other.txt", "two\n")
+	if got := p.SyncConfig().Source.TemplateVersion; got != tpl.Head() {
+		t.Errorf("template_version = %q, want the template's HEAD %q", got, tpl.Head())
+	}
+}
+
+func TestSync_InputFlagConflictsWithAnEditOfTheSameLine(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "name: {{ .name }}\n"})
+	p := testutil.Create(t, tpl)
+	p.Write("app.txt", "name: Mine\n")
+
+	p.Sync("--input", "name=Renamed").RequireError()
+
+	p.AssertConflict("app.txt")
+	if got := p.SyncConfig().Inputs["name"]; got != "Renamed" {
+		t.Errorf("recorded input name = %q, want %q", got, "Renamed")
+	}
+}
+
+func TestSync_InputFlagRejectsAnInputTheTemplateDoesNotDefine(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "name: {{ .name }}\n"})
+	p := testutil.Create(t, tpl)
+
+	res := p.Sync("--input", "nope=x").RequireError()
+
+	if !strings.Contains(res.Err.Error(), "nope") {
+		t.Errorf("error does not name the unknown input: %v", res.Err)
+	}
+	p.AssertFile("app.txt", "name: My App\n")
+	if _, ok := p.SyncConfig().Inputs["nope"]; ok {
+		t.Errorf("unknown input was recorded in the sync file")
+	}
+}
+
+func TestSync_EditingAnInputInTheSyncFileDoesNotRerender(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "name: {{ .name }}\n"})
+	p := testutil.Create(t, tpl)
+	cfg := p.SyncConfig()
+	cfg.Inputs["name"] = "Edited By Hand"
+	if err := cfg.Write(filepath.Join(p.Dir, config.SyncConfigFileName)); err != nil {
+		t.Fatal(err)
+	}
+
+	p.Sync().RequireOK().AssertStdoutContains("No differences found.")
+
+	p.AssertFile("app.txt", "name: My App\n")
 }
 
 func TestSync_BinaryFileChangedOnlyInTheProjectIsKept(t *testing.T) {
@@ -361,4 +473,16 @@ func TestSync_DoesNotTouchALocalTemplateRepository(t *testing.T) {
 
 func TestSync_WithoutSyncConfigFails(t *testing.T) {
 	testutil.Run(t, t.TempDir(), "", "project", "sync").RequireError()
+}
+
+func TestSync_InputFlagThatRenamesAFileAddsTheNewNameAndKeepsTheOld(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"{{ .name }}.txt": "hello\n"})
+	p := testutil.Create(t, tpl)
+
+	res := p.Sync("--input", "name=Renamed").RequireOK()
+
+	res.AssertStdoutContains("added: Renamed.txt")
+	res.AssertStdoutContains("deleted in template (kept): My App.txt")
+	p.AssertFile("Renamed.txt", "hello\n")
+	p.AssertFile("My App.txt", "hello\n")
 }

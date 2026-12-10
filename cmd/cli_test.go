@@ -44,3 +44,8 @@ func TestTemplateNew_ExistingDirectoryFails(t *testing.T) {
 	testutil.Run(t, dir, "", "template", "new", "my-template").RequireOK()
 	testutil.Run(t, dir, "", "template", "new", "my-template").RequireError()
 }
+
+func TestProject_HasNoBackfillCommand(t *testing.T) {
+	res := testutil.Run(t, t.TempDir(), "", "project", "--help").RequireOK()
+	res.AssertStdoutNotContains("backfill")
+}
