@@ -1,16 +1,20 @@
+# Optional git hooks. Install them with `lefthook install`.
+
 commit-msg:
   commands:
     conventional-commit:
-      run: .git_hooks/validate-commit.py {1}
+      run: scripts/check-commit-message.sh {1}
 
 pre-commit:
   commands:
-    setup:
-      run: scripts/setup.sh
-    lint:
-      run: scripts/ci-pre-build.sh
+    gofmt:
+      glob: "*.go"
+      run: test -z "$(gofmt -l {staged_files})" || { echo "Run gofmt on:"; gofmt -l {staged_files}; exit 1; }
+    vet:
+      glob: "*.go"
+      run: go vet ./...
 
 pre-push:
   commands:
-    branch-check:
-      run: .git_hooks/validate-branch.py {1}
+    test:
+      run: go test -short ./...

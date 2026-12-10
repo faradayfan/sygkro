@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.23.0/.schema/devbox.schema.json",
+  "packages": [
+    "go@1.27.4",
+    "golangci-lint@2.15.0",
+    "lefthook@2.2.3",
+    "actionlint@1.7.12"
+  ],
+  "shell": {
+    "scripts": {
+      "check": [
+        "test -z \"$(gofmt -l .)\" || { echo 'These files need gofmt:'; gofmt -l .; exit 1; }",
+        "go mod tidy -diff",
+        "go vet ./...",
+        "golangci-lint run",
+        "actionlint",
+        "go test -race ./..."
+      ],
+      "test": "go test -race ./...",
+      "lint": "golangci-lint run",
+      "hooks": "lefthook install"
+    }
+  }
+}
