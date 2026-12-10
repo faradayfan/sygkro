@@ -62,6 +62,23 @@ go mod download
 6. **Write Tests:**  
    Add or update tests to cover your changes. Ensure all tests pass before submitting your pull request.
 
+   Behaviour you can see from the command line is tested with scenario tests in `cmd/`. A scenario builds a real template repository, creates a real project from it and runs the real commands, using the helpers in `internal/testutil`:
+
+   ```go
+   func TestSync_MergesNonOverlappingEdits(t *testing.T) {
+       tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "a\nb\nc\nd\ne\n"})
+       p := testutil.Create(t, tpl)
+       p.Write("app.txt", "a-mine\nb\nc\nd\ne\n")
+       tpl.Commit("v2", testutil.Files{"app.txt": "a\nb\nc\nd\ne-theirs\n"})
+
+       p.Sync().RequireOK()
+
+       p.AssertFile("app.txt", "a-mine\nb\nc\nd\ne-theirs\n")
+   }
+   ```
+
+   Tests run offline and ignore your global git configuration. Scenario tests change the working directory, so they must not call `t.Parallel()`. `go test -short ./...` skips the one test that builds the binary.
+
 ### Branching and Commit Messages
 
 > This project uses lefthook to perform commit and branch name validation. Please ensure you have it installed and configured correctly.

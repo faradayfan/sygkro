@@ -1,0 +1,55 @@
+package actions
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/faradayfan/sygkro/internal/config"
+	"github.com/faradayfan/sygkro/internal/git"
+)
+
+// templateSubDir is the directory inside a template that holds the files to
+// render. Its name is itself a template expression.
+const templateSubDir = "{{ .slug }}"
+
+// templateSource is a template fetched to a local directory, with its parsed
+// configuration.
+type templateSource struct {
+	*git.TemplateDirResult
+	Config *config.TemplateConfig
+	SubDir string
+}
+
+// fetchTemplate resolves templateRef at gitRef, checks that it has the expected
+// layout and reads its configuration. The caller must call Cleanup.
+func fetchTemplate(templateRef, gitRef string) (*templateSource, error) {
+	result, err := git.GetTemplateDir(templateRef, gitRef)
+	if err != nil {
+		return nil, err
+	}
+
+	ok := false
+	defer func() {
+		if !ok {
+			result.Cleanup()
+		}
+	}()
+
+	if _, err := os.Stat(result.Path); err != nil {
+		return nil, fmt.Errorf("template directory %s does not exist: %w", result.Path, err)
+	}
+
+	subDir := filepath.Join(result.Path, templateSubDir)
+	if stat, err := os.Stat(subDir); err != nil || !stat.IsDir() {
+		return nil, fmt.Errorf("template directory %s must contain a subdirectory named '%s'", result.Path, templateSubDir)
+	}
+
+	tmplConfig, err := config.ReadTemplateConfig(filepath.Join(result.Path, config.TemplateConfigFileName))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read template config file: %w", err)
+	}
+
+	ok = true
+	return &templateSource{TemplateDirResult: result, Config: tmplConfig, SubDir: subDir}, nil
+}
