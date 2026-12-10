@@ -38,7 +38,7 @@
 
 ### Prerequisites
 
-- [Go](https://golang.org/) 1.18+
+- [Go](https://golang.org/) 1.27+
 - Git (configured for SSH and/or HTTPS)
 
 ### Building from Source
