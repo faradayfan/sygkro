@@ -105,7 +105,7 @@ sygkro project create --template gh:owner/templates --directory aws-bootstrap
 
 The directory is recorded in the project, so `project diff` and `project sync` keep using it. `project link` takes the same flag.
 
-Use `--git-ref` to create the project from a branch, tag or commit of the template. A project created from a tag or a commit stays pinned to it; pass `--git-ref` to `project sync` to move it.
+Use `--git-ref` to create the project from a branch, tag or commit of the template. To follow the template's released versions instead of a branch, see [Following template versions](#following-template-versions). A project created from a tag or a commit stays pinned to it; pass `--git-ref` to `project sync` to move it.
 
 ### Linking an Existing Project to a Template
 
@@ -180,6 +180,32 @@ sygkro project sync --input name="New Name"
 
 Sync re-renders the template with the new value, merges the result into your project like any other template change, and records the new value in `.sygkro.sync.yaml`. Editing the value in `.sygkro.sync.yaml` by hand does not re-render anything. If the input is used in a file or directory name, the files are added under the new name and the ones under the old name are kept for you to remove.
 
+### Following template versions
+
+By default a project follows a branch of its template: every sync moves it to the latest commit. A project can follow the template's version tags instead, so it only moves when the template author releases a version, and only within a range you choose:
+
+```bash
+sygkro project create --template <template-ref> --version-range "^1.2"
+```
+
+`project create` and `project link` use the highest version that satisfies the range. Every later `project sync` does the same, so the project moves from 1.2.0 to 1.3.0 when that is tagged but never to 2.0.0. When a newer version exists outside the range, sync says so. To move to it, change the range:
+
+```bash
+sygkro project sync --version-range "^2"
+```
+
+Ranges use the common semantic-version syntax:
+
+| Range | Matches |
+| --- | --- |
+| `^1.2` | 1.2.0 and later, below 2.0.0 |
+| `~1.2` | 1.2.0 and later, below 1.3.0 |
+| `>=1.0.0 <1.5.0` | exactly that span |
+| `1.x` | any 1.something |
+| `1.4.2` | that version only |
+
+Pre-release versions such as `1.3.0-rc.1` are ignored unless the range names a pre-release. `project sync --git-ref <ref>` stops following versions and follows that ref instead. `project diff --version-range` previews a range without changing anything.
+
 ## Writing a template
 
 Create a starting point with:
@@ -201,6 +227,8 @@ Everything inside the `{{ .slug }}` directory becomes the project. File contents
 
 Commit the template to a git repository before creating projects from it. Sync works from the template's commit history.
 
+The template repository must use git's default SHA-1 object format. Repositories created with the SHA-256 object format are not supported yet.
+
 A repository can hold one template at its root, as above, or several templates, each in its own directory with its own `sygkro.template.yaml`:
 
 ```text
@@ -214,6 +242,10 @@ templates/
 ```
 
 Projects name their template with `--directory`. All templates in a repository share its commit history, so a project's recorded template version can move forward on a sync that brings no changes, when the new commits only touched other templates.
+
+### Releasing versions of a template
+
+Projects can follow a template's version tags (see [Following template versions](#following-template-versions)). To release a version, tag a commit with a full semantic version: `v1.2.0` (or `1.2.0`) for a template at the root of its repository. For a template in a directory, put the directory first, as in `aws-bootstrap/v1.2.0`, so each template in the repository has its own versions. Tags that are not full versions, such as `v1` or `latest`, are ignored. Projects that follow a branch are unaffected by tags.
 
 ### sygkro.template.yaml
 
@@ -256,6 +288,7 @@ source:
   template_name: my-template
   template_version: 3f2a9c1d...   # the template commit the project was last synced with
   template_tracking_ref: main     # the branch, tag or commit that sync follows
+  template_version_range: ^1.2    # only when following versions; template_tracking_ref then holds the matched tag
 inputs:
   name: My App
   slug: my-app

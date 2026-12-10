@@ -28,10 +28,11 @@ func newProjectSyncCmd() *cobra.Command {
 				return err
 			}
 			return actions.Sync(actions.SyncOptions{
-				ConfigPath: cmd.Flag("config").Value.String(),
-				GitRef:     cmd.Flag("git-ref").Value.String(),
-				Inputs:     inputs,
-				Out:        cmd.OutOrStdout(),
+				ConfigPath:   cmd.Flag("config").Value.String(),
+				GitRef:       cmd.Flag("git-ref").Value.String(),
+				VersionRange: cmd.Flag("version-range").Value.String(),
+				Inputs:       inputs,
+				Out:          cmd.OutOrStdout(),
 			})
 		},
 	}
@@ -39,6 +40,8 @@ func newProjectSyncCmd() *cobra.Command {
 	projectSyncCmd.Flags().StringP("config", "c", config.SyncConfigFileName, "Path to the sync config file")
 	projectSyncCmd.Flags().StringP("git-ref", "r", "", "Git reference to use (branch, tag, or commit SHA)")
 
+	projectSyncCmd.Flags().String("version-range", "", `Follow the template's version tags from now on: sync to the highest version in this range (for example "^1.2")`)
+	projectSyncCmd.MarkFlagsMutuallyExclusive("git-ref", "version-range")
 	projectSyncCmd.Flags().StringArrayP("input", "i", nil, "Change the value of a template input, as name=value; repeat for more inputs")
 
 	return projectSyncCmd

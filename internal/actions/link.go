@@ -11,14 +11,15 @@ import (
 
 // LinkOptions configures Link.
 type LinkOptions struct {
-	TemplateRef string    // Path or git reference of the template
-	GitRef      string    // Branch, tag or commit SHA of the template to use
-	Directory   string    // Directory of the template inside its repository; empty for the root
-	TargetDir   string    // Existing project directory to link
-	Inputs      []string  // Input values as "name=value"; these are not prompted for
-	Quiet       bool      // Accept the default of every other input without prompting
-	In          io.Reader // Source of prompted answers; defaults to os.Stdin
-	Out         io.Writer // Destination for messages; defaults to os.Stdout
+	TemplateRef  string    // Path or git reference of the template
+	GitRef       string    // Branch, tag or commit SHA of the template to use
+	Directory    string    // Directory of the template inside its repository; empty for the root
+	VersionRange string    // Version range to follow instead of GitRef, for example "^1.2"
+	TargetDir    string    // Existing project directory to link
+	Inputs       []string  // Input values as "name=value"; these are not prompted for
+	Quiet        bool      // Accept the default of every other input without prompting
+	In           io.Reader // Source of prompted answers; defaults to os.Stdin
+	Out          io.Writer // Destination for messages; defaults to os.Stdout
 }
 
 // Link records a template source in an existing project so that it can be
@@ -41,7 +42,7 @@ func Link(opts LinkOptions) error {
 		return err
 	}
 
-	tmpl, err := fetchTemplate(templateRef, opts.GitRef, opts.Directory)
+	tmpl, err := fetchTemplate(templateRef, opts.GitRef, opts.Directory, opts.VersionRange)
 	if err != nil {
 		return err
 	}
@@ -54,11 +55,12 @@ func Link(opts LinkOptions) error {
 
 	syncConfig := config.SyncConfig{
 		Source: config.SourceConfig{
-			TemplatePath:        templateRef,
-			TemplateDirectory:   tmpl.Directory,
-			TemplateName:        tmpl.Config.Name,
-			TemplateVersion:     tmpl.CommitSHA,
-			TemplateTrackingRef: trackingRef(tmpl.HeadRef, tmpl.CommitSHA),
+			TemplatePath:         templateRef,
+			TemplateDirectory:    tmpl.Directory,
+			TemplateName:         tmpl.Config.Name,
+			TemplateVersion:      tmpl.CommitSHA,
+			TemplateTrackingRef:  trackingRef(tmpl.HeadRef, tmpl.CommitSHA),
+			TemplateVersionRange: tmpl.VersionRange,
 		},
 		Inputs: inputs,
 	}
