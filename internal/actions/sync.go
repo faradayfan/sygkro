@@ -63,7 +63,13 @@ func Sync(opts SyncOptions) error {
 		return fmt.Errorf("cannot sync with template %s: it is not a git repository with at least one commit", syncConfig.Source.TemplatePath)
 	}
 
-	tmplConfig, err := config.ReadTemplateConfig(filepath.Join(templateDir.Path, config.TemplateConfigFileName))
+	// The repository may hold the template in a directory.
+	templateRoot, err := git.TemplateRoot(templateDir.Path, syncConfig.Source.TemplateDirectory)
+	if err != nil {
+		return err
+	}
+
+	tmplConfig, err := config.ReadTemplateConfig(filepath.Join(templateRoot, config.TemplateConfigFileName))
 	if err != nil {
 		return fmt.Errorf("failed to read template config: %w", err)
 	}
@@ -89,7 +95,7 @@ func Sync(opts SyncOptions) error {
 	}
 	defer os.RemoveAll(theirsTmpDir)
 
-	if err := git.RenderTemplateAtPath(templateDir.Path, theirsTmpDir, syncConfig.Inputs); err != nil {
+	if err := git.RenderTemplateAtPath(templateRoot, theirsTmpDir, syncConfig.Inputs); err != nil {
 		return fmt.Errorf("failed to render new template: %w", err)
 	}
 
@@ -104,7 +110,11 @@ func Sync(opts SyncOptions) error {
 		if err := git.GitCheckout(templateDir.Path, oldVersion); err != nil {
 			return fmt.Errorf("failed to checkout old template version %s: %w", oldVersion, err)
 		}
-		if err := git.RenderTemplateAtPath(templateDir.Path, baseTmpDir, baseInputs); err != nil {
+		oldTemplateRoot, err := git.TemplateRoot(templateDir.Path, syncConfig.Source.TemplateDirectory)
+		if err != nil {
+			return fmt.Errorf("at the synced version %s: %w", oldVersion, err)
+		}
+		if err := git.RenderTemplateAtPath(oldTemplateRoot, baseTmpDir, baseInputs); err != nil {
 			return fmt.Errorf("failed to render old template: %w", err)
 		}
 	}

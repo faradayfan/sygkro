@@ -57,6 +57,9 @@ func templateArgs(tpl *Template, opts []CreateOption) (args []string, stdin stri
 	}
 
 	args = []string{"--template", tpl.Dir}
+	if tpl.Directory != "" {
+		args = append(args, "--directory", tpl.Directory)
+	}
 	if cfg.gitRef != "" {
 		args = append(args, "--git-ref", cfg.gitRef)
 	}

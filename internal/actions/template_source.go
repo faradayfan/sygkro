@@ -17,8 +17,9 @@ const templateSubDir = "{{ .slug }}"
 // configuration.
 type templateSource struct {
 	*git.TemplateDirResult
-	Config *config.TemplateConfig
-	SubDir string
+	Config    *config.TemplateConfig
+	Directory string // Directory of the template inside its repository, as recorded in a project; "" is the root
+	SubDir    string // Directory that holds the files to render
 }
 
 // absoluteTemplateRef returns templateRef as it should be recorded in a
@@ -35,9 +36,16 @@ func absoluteTemplateRef(templateRef string) (string, error) {
 	return absPath, nil
 }
 
-// fetchTemplate resolves templateRef at gitRef, checks that it has the expected
-// layout and reads its configuration. The caller must call Cleanup.
-func fetchTemplate(templateRef, gitRef string) (*templateSource, error) {
+// fetchTemplate resolves templateRef at gitRef, finds the template in
+// directory of that repository (or at its root when directory is empty),
+// checks that it has the expected layout and reads its configuration. The
+// caller must call Cleanup.
+func fetchTemplate(templateRef, gitRef, directory string) (*templateSource, error) {
+	directory, err := git.CleanTemplateDirectory(directory)
+	if err != nil {
+		return nil, err
+	}
+
 	result, err := git.GetTemplateDir(templateRef, gitRef)
 	if err != nil {
 		return nil, err
@@ -54,16 +62,21 @@ func fetchTemplate(templateRef, gitRef string) (*templateSource, error) {
 		return nil, fmt.Errorf("template directory %s does not exist: %w", result.Path, err)
 	}
 
-	subDir := filepath.Join(result.Path, templateSubDir)
-	if stat, err := os.Stat(subDir); err != nil || !stat.IsDir() {
-		return nil, fmt.Errorf("template directory %s must contain a subdirectory named '%s'", result.Path, templateSubDir)
+	root, err := git.TemplateRoot(result.Path, directory)
+	if err != nil {
+		return nil, err
 	}
 
-	tmplConfig, err := config.ReadTemplateConfig(filepath.Join(result.Path, config.TemplateConfigFileName))
+	subDir := filepath.Join(root, templateSubDir)
+	if stat, err := os.Stat(subDir); err != nil || !stat.IsDir() {
+		return nil, fmt.Errorf("template directory %s must contain a subdirectory named '%s'", root, templateSubDir)
+	}
+
+	tmplConfig, err := config.ReadTemplateConfig(filepath.Join(root, config.TemplateConfigFileName))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read template config file: %w", err)
 	}
 
 	ok = true
-	return &templateSource{TemplateDirResult: result, Config: tmplConfig, SubDir: subDir}, nil
+	return &templateSource{TemplateDirResult: result, Config: tmplConfig, Directory: directory, SubDir: subDir}, nil
 }

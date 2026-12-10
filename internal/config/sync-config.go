@@ -11,7 +11,11 @@ type SyncConfig struct {
 }
 
 type SourceConfig struct {
-	TemplatePath        string `yaml:"template_path"`
+	TemplatePath string `yaml:"template_path"`
+	// TemplateDirectory is the directory of the template inside the
+	// repository at TemplatePath, with "/" separators. It is empty when the
+	// template is at the root of the repository.
+	TemplateDirectory   string `yaml:"template_directory,omitempty"`
 	TemplateName        string `yaml:"template_name"`
 	TemplateVersion     string `yaml:"template_version"`
 	TemplateTrackingRef string `yaml:"template_tracking_ref"`

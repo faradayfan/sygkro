@@ -85,3 +85,33 @@ func TestRenderTemplateAtPath_MissingSlugDir(t *testing.T) {
 		t.Error("expected error for missing slug directory")
 	}
 }
+
+func TestCleanTemplateDirectory(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{in: "", want: ""},
+		{in: ".", want: ""},
+		{in: "aws-bootstrap", want: "aws-bootstrap"},
+		{in: "./aws-bootstrap/", want: "aws-bootstrap"},
+		{in: "infra/aws-bootstrap", want: "infra/aws-bootstrap"},
+		{in: "infra/../aws-bootstrap", want: "aws-bootstrap"},
+		{in: "..", wantErr: true},
+		{in: "../other", wantErr: true},
+		{in: "aws-bootstrap/../..", wantErr: true},
+		{in: "/etc", wantErr: true},
+		{in: `\etc`, wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := CleanTemplateDirectory(tt.in)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("CleanTemplateDirectory(%q) error = %v, wantErr %v", tt.in, err, tt.wantErr)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("CleanTemplateDirectory(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
