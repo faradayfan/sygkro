@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/faradayfan/sygkro/compare/v0.6.0...v0.7.0) (2026-12-10)
+
+
+### Features
+
+* follow template version tags with --version-range ([e0600b7](https://github.com/faradayfan/sygkro/commit/e0600b70559b8395aa68be2a0e499d29191704e3))
+
 ## [0.6.0](https://github.com/faradayfan/sygkro/compare/v0.5.0...v0.6.0) (2026-12-10)
 
 
