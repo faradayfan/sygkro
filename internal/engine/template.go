@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"text/template"
 
 	"github.com/faradayfan/sygkro/internal/config"
 )
 
 func RenderString(tmplStr string, data map[string]string) (string, error) {
-	tmpl, err := template.New("render").Parse(tmplStr)
+	// An input the template uses but that has no value is an error, so a
+	// typo or a missing input cannot silently render as "<no value>".
+	tmpl, err := template.New("render").Option("missingkey=error").Parse(tmplStr)
 	if err != nil {
 		return "", fmt.Errorf("parsing template: %w", err)
 	}
@@ -46,7 +50,7 @@ func ProcessTemplateDir(sourceDir, targetDir string, inputs map[string]string, o
 
 		if opts != nil {
 			for _, pattern := range opts.SkipRender {
-				if matched, _ := filepath.Match(pattern, relPath); matched {
+				if matchPath(pattern, relPath) {
 					// Copy the file without rendering.
 					content, err := os.ReadFile(path)
 					if err != nil {
@@ -77,4 +81,39 @@ func ProcessTemplateDir(sourceDir, targetDir string, inputs map[string]string, o
 
 		return os.WriteFile(targetPath, []byte(finalOutput), info.Mode())
 	})
+}
+
+// matchPath reports whether relPath matches pattern. Both use "/" between
+// path segments once normalised. Within a segment the pattern follows
+// path.Match ("*", "?", character classes). A segment that is exactly "**"
+// matches any number of segments, including none, so "**/*.yml" matches
+// "ci.yml" as well as ".github/workflows/ci.yml".
+func matchPath(pattern, relPath string) bool {
+	return matchSegments(
+		strings.Split(filepath.ToSlash(pattern), "/"),
+		strings.Split(filepath.ToSlash(relPath), "/"),
+	)
+}
+
+func matchSegments(pattern, segments []string) bool {
+	if len(pattern) == 0 {
+		return len(segments) == 0
+	}
+
+	if pattern[0] == "**" {
+		for skip := 0; skip <= len(segments); skip++ {
+			if matchSegments(pattern[1:], segments[skip:]) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if len(segments) == 0 {
+		return false
+	}
+	if matched, err := path.Match(pattern[0], segments[0]); err != nil || !matched {
+		return false
+	}
+	return matchSegments(pattern[1:], segments[1:])
 }

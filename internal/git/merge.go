@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 )
 
 // MergeStatus represents the outcome of merging a single file.
@@ -13,7 +14,7 @@ type MergeStatus int
 
 const (
 	MergeClean       MergeStatus = iota // Clean merge applied
-	MergeConflict                       // Conflict detected, .sygkro-conflict file created
+	MergeConflict                       // Conflict detected, markers written into the project file
 	MergeNewFile                        // New file from template added to project
 	MergeDeletedFile                    // File deleted in template, not auto-deleted
 	MergeUnchanged                      // No changes needed
@@ -21,9 +22,11 @@ const (
 
 // MergeFileResult represents the outcome of merging a single file.
 type MergeFileResult struct {
-	RelPath      string      // Relative path within the project
-	Status       MergeStatus // Outcome of the merge
-	ConflictPath string      // Path to .sygkro-conflict file if Status == MergeConflict
+	RelPath string      // Relative path within the project
+	Status  MergeStatus // Outcome of the merge
+	// Binary is set on a conflict in a file that is not text. Such a file
+	// cannot hold conflict markers, so the project's version is kept as is.
+	Binary bool
 }
 
 // MergeResult represents the outcome of merging all template files.
@@ -112,18 +115,23 @@ func mergeOneFile(baseDir, oursDir, theirsDir, relPath string, inBase, oursExist
 			}, nil
 		}
 
-		// Both changed — run git merge-file
+		// Both sides ended up with the same content
+		if bytes.Equal(oursContent, theirsContent) {
+			return &MergeFileResult{RelPath: relPath, Status: MergeUnchanged}, nil
+		}
+
+		// Both changed. A file that is not text cannot be merged line by line.
+		if isBinary(baseContent) || isBinary(oursContent) || isBinary(theirsContent) {
+			return &MergeFileResult{RelPath: relPath, Status: MergeConflict, Binary: true}, nil
+		}
+
 		_, hasConflict, err := mergeFile(basePath, oursPath, theirsPath)
 		if err != nil {
 			return nil, err
 		}
 
 		if hasConflict {
-			return &MergeFileResult{
-				RelPath:      relPath,
-				Status:       MergeConflict,
-				ConflictPath: relPath + ".sygkro-conflict",
-			}, nil
+			return &MergeFileResult{RelPath: relPath, Status: MergeConflict}, nil
 		}
 
 		return &MergeFileResult{
@@ -157,18 +165,16 @@ func mergeOneFile(baseDir, oursDir, theirsDir, relPath string, inBase, oursExist
 		if bytes.Equal(oursContent, theirsContent) {
 			return &MergeFileResult{RelPath: relPath, Status: MergeUnchanged}, nil
 		}
-		// Different contents, no common ancestor — conflict
-		// Use empty base for merge-file
+		// Different contents, no common ancestor
+		if isBinary(oursContent) || isBinary(theirsContent) {
+			return &MergeFileResult{RelPath: relPath, Status: MergeConflict, Binary: true}, nil
+		}
 		_, hasConflict, err := mergeFileWithEmptyBase(oursPath, theirsPath)
 		if err != nil {
 			return nil, err
 		}
 		if hasConflict {
-			return &MergeFileResult{
-				RelPath:      relPath,
-				Status:       MergeConflict,
-				ConflictPath: relPath + ".sygkro-conflict",
-			}, nil
+			return &MergeFileResult{RelPath: relPath, Status: MergeConflict}, nil
 		}
 		return &MergeFileResult{RelPath: relPath, Status: MergeClean}, nil
 
@@ -231,21 +237,36 @@ func mergeFile(basePath, oursPath, theirsPath string) ([]byte, bool, error) {
 
 	err = cmd.Run()
 
-	// git merge-file exit codes:
-	// 0 = clean merge
-	// >0 = number of conflicts (but still produces output)
-	// <0 = error
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			if exitErr.ExitCode() > 0 {
-				// Conflicts detected, output still valid
-				return stdout.Bytes(), true, nil
-			}
-		}
-		return nil, false, fmt.Errorf("git merge-file failed: %v: %s", err, stderr.String())
-	}
+	return mergeFileOutcome(err, stdout.Bytes(), stderr.String())
+}
 
-	return stdout.Bytes(), false, nil
+// maxMergeConflicts is the largest conflict count git merge-file reports
+// through its exit status. Anything above it is a failure, not a count.
+const maxMergeConflicts = 127
+
+// mergeFileOutcome interprets the result of running git merge-file, which
+// exits 0 for a clean merge, with the number of conflicts (at most 127) when
+// there are conflicts, and with a higher status when the merge itself failed.
+func mergeFileOutcome(runErr error, merged []byte, stderr string) ([]byte, bool, error) {
+	if runErr == nil {
+		return merged, false, nil
+	}
+	if exitErr, ok := runErr.(*exec.ExitError); ok {
+		if code := exitErr.ExitCode(); code > 0 && code <= maxMergeConflicts {
+			return merged, true, nil
+		}
+	}
+	return nil, false, fmt.Errorf("git merge-file failed: %v: %s", runErr, stderr)
+}
+
+// isBinary reports whether content looks like something other than text, the
+// same way git decides: a NUL byte near the start.
+func isBinary(content []byte) bool {
+	const sniffLen = 8000
+	if len(content) > sniffLen {
+		content = content[:sniffLen]
+	}
+	return bytes.IndexByte(content, 0) >= 0
 }
 
 // mergeFileWithEmptyBase runs a merge with an empty base (no common ancestor).
@@ -292,50 +313,38 @@ func mergeFileWithEmptyBase(oursPath, theirsPath string) ([]byte, bool, error) {
 	cmd.Stderr = &stderr
 
 	err = cmd.Run()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			if exitErr.ExitCode() > 0 {
-				return stdout.Bytes(), true, nil
-			}
-		}
-		return nil, false, fmt.Errorf("git merge-file failed: %v: %s", err, stderr.String())
-	}
 
-	return stdout.Bytes(), false, nil
+	return mergeFileOutcome(err, stdout.Bytes(), stderr.String())
 }
 
 // ApplyMerge applies the merge result to the project directory.
 // For clean merges, the project file is overwritten with the merged content.
-// For conflicts, the original file is kept and a .sygkro-conflict file is created.
-// For new files, the file is created from the template.
+// For conflicts, the project file is overwritten with the merged content,
+// which holds conflict markers around each region that could not be merged.
+// A conflicting binary file is left as the project has it.
+// For new files, the file is created from the template, with its mode.
 // For deleted files, no action is taken (only reported).
 func ApplyMerge(projectDir, baseDir, theirsDir string, result *MergeResult) error {
 	for _, f := range result.Files {
 		projectPath := filepath.Join(projectDir, f.RelPath)
+		basePath := filepath.Join(baseDir, f.RelPath)
+		theirsPath := filepath.Join(theirsDir, f.RelPath)
 
 		switch f.Status {
-		case MergeClean:
-			basePath := filepath.Join(baseDir, f.RelPath)
-			oursPath := projectPath
-			theirsPath := filepath.Join(theirsDir, f.RelPath)
-
-			var merged []byte
-			var err error
-
-			if fileExists(basePath) {
-				merged, _, err = mergeFile(basePath, oursPath, theirsPath)
-			} else {
-				// No base — but was determined clean (identical files)
-				merged, err = os.ReadFile(theirsPath)
+		case MergeClean, MergeConflict:
+			if f.Binary {
+				// Kept as the project has it
+				continue
 			}
+
+			merged, err := mergedContent(basePath, projectPath, theirsPath)
 			if err != nil {
 				return fmt.Errorf("failed to merge %s: %w", f.RelPath, err)
 			}
 
 			// Preserve original file permissions
-			info, err := os.Stat(oursPath)
 			mode := os.FileMode(0644)
-			if err == nil {
+			if info, err := os.Stat(projectPath); err == nil {
 				mode = info.Mode()
 			}
 
@@ -343,43 +352,26 @@ func ApplyMerge(projectDir, baseDir, theirsDir string, result *MergeResult) erro
 				return fmt.Errorf("failed to write merged file %s: %w", f.RelPath, err)
 			}
 
-		case MergeConflict:
-			basePath := filepath.Join(baseDir, f.RelPath)
-			oursPath := projectPath
-			theirsPath := filepath.Join(theirsDir, f.RelPath)
-
-			var merged []byte
-			var err error
-
-			if fileExists(basePath) {
-				merged, _, err = mergeFile(basePath, oursPath, theirsPath)
-			} else {
-				merged, _, err = mergeFileWithEmptyBase(oursPath, theirsPath)
-			}
-			if err != nil {
-				return fmt.Errorf("failed to merge %s: %w", f.RelPath, err)
-			}
-
-			conflictPath := filepath.Join(projectDir, f.ConflictPath)
-			if err := os.MkdirAll(filepath.Dir(conflictPath), 0755); err != nil {
-				return fmt.Errorf("failed to create directory for conflict file: %w", err)
-			}
-			if err := os.WriteFile(conflictPath, merged, 0644); err != nil {
-				return fmt.Errorf("failed to write conflict file %s: %w", f.ConflictPath, err)
-			}
-
 		case MergeNewFile:
-			theirsPath := filepath.Join(theirsDir, f.RelPath)
 			content, err := os.ReadFile(theirsPath)
 			if err != nil {
 				return fmt.Errorf("failed to read new template file %s: %w", f.RelPath, err)
 			}
 
+			mode := os.FileMode(0644)
+			if info, err := os.Stat(theirsPath); err == nil {
+				mode = info.Mode().Perm()
+			}
+
 			if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 				return fmt.Errorf("failed to create directory for new file: %w", err)
 			}
-			if err := os.WriteFile(projectPath, content, 0644); err != nil {
+			if err := os.WriteFile(projectPath, content, mode); err != nil {
 				return fmt.Errorf("failed to write new file %s: %w", f.RelPath, err)
+			}
+			// WriteFile only applies mode when it creates the file.
+			if err := os.Chmod(projectPath, mode); err != nil {
+				return fmt.Errorf("failed to set mode of new file %s: %w", f.RelPath, err)
 			}
 
 		case MergeDeletedFile:
@@ -391,6 +383,85 @@ func ApplyMerge(projectDir, baseDir, theirsDir string, result *MergeResult) erro
 	}
 
 	return nil
+}
+
+// mergedContent returns what a project file should hold after merging the
+// template's change into it. When the project has not changed the file the
+// template's version is taken whole, without a line-based merge, so the
+// result is right for any kind of file.
+func mergedContent(basePath, oursPath, theirsPath string) ([]byte, error) {
+	if !fileExists(basePath) {
+		merged, _, err := mergeFileWithEmptyBase(oursPath, theirsPath)
+		return merged, err
+	}
+
+	baseContent, err := os.ReadFile(basePath)
+	if err != nil {
+		return nil, err
+	}
+	oursContent, err := os.ReadFile(oursPath)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.Equal(baseContent, oursContent) {
+		return os.ReadFile(theirsPath)
+	}
+
+	merged, _, err := mergeFile(basePath, oursPath, theirsPath)
+	return merged, err
+}
+
+// conflictStartMarker and conflictEndMarker are the first and last line that
+// sync writes around a region it could not merge.
+const (
+	conflictStartMarker = "<<<<<<< project"
+	conflictEndMarker   = ">>>>>>> template"
+)
+
+// UnresolvedConflicts returns the project files, among those the template
+// manages at either version, that still hold conflict markers from an earlier
+// sync. Paths are relative to oursDir and sorted.
+func UnresolvedConflicts(baseDir, oursDir, theirsDir string) ([]string, error) {
+	managed := make(map[string]bool)
+	for _, dir := range []string{baseDir, theirsDir} {
+		files, err := collectFiles(dir)
+		if err != nil {
+			return nil, err
+		}
+		for f := range files {
+			managed[f] = true
+		}
+	}
+
+	var unresolved []string
+	for relPath := range managed {
+		content, err := os.ReadFile(filepath.Join(oursDir, relPath))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
+		}
+		if isBinary(content) {
+			continue
+		}
+		if hasLine(content, conflictStartMarker) && hasLine(content, conflictEndMarker) {
+			unresolved = append(unresolved, relPath)
+		}
+	}
+	sort.Strings(unresolved)
+
+	return unresolved, nil
+}
+
+// hasLine reports whether content has a line that is exactly line.
+func hasLine(content []byte, line string) bool {
+	for _, l := range bytes.Split(content, []byte("\n")) {
+		if string(bytes.TrimRight(l, "\r")) == line {
+			return true
+		}
+	}
+	return false
 }
 
 // collectFiles walks a directory and returns a set of relative file paths.

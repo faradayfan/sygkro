@@ -1,9 +1,13 @@
 package cmd_test
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/faradayfan/sygkro/internal/config"
 	"github.com/faradayfan/sygkro/internal/testutil"
 )
 
@@ -77,21 +81,204 @@ func TestSync_IsIdempotent(t *testing.T) {
 	p.AssertFile("app.txt", merged)
 }
 
-func TestSync_ConflictLeavesProjectFileAndWritesConflictFile(t *testing.T) {
+func TestSync_ConflictWritesMarkersIntoTheFileAndFails(t *testing.T) {
 	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "one\n"})
 	p := testutil.Create(t, tpl)
 	p.Write("app.txt", "mine\n")
-	tpl.Commit("v2", testutil.Files{"app.txt": "theirs\n"})
+	v2 := tpl.Commit("v2", testutil.Files{"app.txt": "theirs\n"})
 
-	res := p.Sync()
+	res := p.Sync().RequireError()
 
-	res.AssertStdoutContains("conflict: app.txt (see app.txt.sygkro-conflict)")
-	p.AssertFile("app.txt", "mine\n")
+	res.AssertStdoutContains("conflict: app.txt")
+	if !strings.Contains(res.Err.Error(), "app.txt") {
+		t.Errorf("error does not name the conflicted file: %v", res.Err)
+	}
 	conflict := p.AssertConflict("app.txt")
 	for _, want := range []string{"mine\n", "theirs\n", "one\n"} {
 		if !strings.Contains(conflict, want) {
-			t.Errorf("conflict file is missing %q:\n%s", want, conflict)
+			t.Errorf("conflicted file is missing %q:\n%s", want, conflict)
 		}
+	}
+	p.AssertNoFile("app.txt.sygkro-conflict")
+	// The template version is recorded: resolving the markers finishes the sync.
+	if got := p.SyncConfig().Source.TemplateVersion; got != v2 {
+		t.Errorf("template_version = %q, want the new template HEAD %q", got, v2)
+	}
+}
+
+func TestSync_ConflictDoesNotBlockOtherFiles(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"clash.txt": "one\n", "clean.txt": "one\n"})
+	p := testutil.Create(t, tpl)
+	p.Write("clash.txt", "mine\n")
+	tpl.Commit("v2", testutil.Files{"clash.txt": "theirs\n", "clean.txt": "two\n", "new.txt": "new\n"})
+
+	p.Sync().RequireError()
+
+	p.AssertConflict("clash.txt")
+	p.AssertFile("clean.txt", "two\n")
+	p.AssertFile("new.txt", "new\n")
+}
+
+func TestSync_RefusesToRunWhileConflictsAreUnresolved(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "one\n", "other.txt": "one\n"})
+	p := testutil.Create(t, tpl)
+	p.Write("app.txt", "mine\n")
+	tpl.Commit("v2", testutil.Files{"app.txt": "theirs\n"})
+	p.Sync().RequireError()
+	conflicted := p.Read("app.txt")
+	tpl.Commit("v3", testutil.Files{"other.txt": "two\n"})
+
+	res := p.Sync().RequireError()
+
+	if !strings.Contains(res.Err.Error(), "app.txt") {
+		t.Errorf("error does not name the unresolved file: %v", res.Err)
+	}
+	p.AssertFile("app.txt", conflicted)
+	p.AssertFile("other.txt", "one\n")
+
+	// Once the markers are resolved, sync carries on.
+	p.Write("app.txt", "resolved\n")
+	p.Sync().RequireOK()
+	p.AssertFile("app.txt", "resolved\n")
+	p.AssertFile("other.txt", "two\n")
+}
+
+func TestSync_RecordsNewVersionWhenNoFileChanged(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "one\n"})
+	p := testutil.Create(t, tpl)
+	v2 := tpl.Commit("v2: nothing a project would see", nil)
+
+	p.Sync().RequireOK().AssertStdoutContains("No differences found.")
+
+	if got := p.SyncConfig().Source.TemplateVersion; got != v2 {
+		t.Errorf("template_version = %q, want the new template HEAD %q", got, v2)
+	}
+}
+
+// binary returns bytes that are not valid text, tagged so versions differ.
+func binary(tag string) []byte {
+	return append([]byte{0x89, 'P', 'N', 'G', 0x00, 0x01, 0x02, 0xff}, tag...)
+}
+
+func TestSync_UnmodifiedBinaryFileTakesTemplateChange(t *testing.T) {
+	tpl := testutil.NewTemplate(t, nil)
+	tpl.WriteFile("logo.png", binary("v1"), 0644)
+	tpl.Commit("add logo", nil)
+	p := testutil.Create(t, tpl)
+	tpl.WriteFile("logo.png", binary("v2"), 0644)
+	tpl.Commit("new logo", nil)
+
+	p.Sync().RequireOK().AssertStdoutContains("updated: logo.png")
+
+	if got := p.ReadFile("logo.png"); string(got) != string(binary("v2")) {
+		t.Errorf("logo.png = %q, want the template's new bytes %q", got, binary("v2"))
+	}
+}
+
+func TestSync_BinaryFileChangedOnBothSidesIsAConflictThatKeepsTheProjectFile(t *testing.T) {
+	tpl := testutil.NewTemplate(t, nil)
+	tpl.WriteFile("logo.png", binary("v1"), 0644)
+	tpl.Commit("add logo", nil)
+	p := testutil.Create(t, tpl)
+	p.WriteFile("logo.png", binary("mine"), 0644)
+	tpl.WriteFile("logo.png", binary("v2"), 0644)
+	tpl.Commit("new logo", nil)
+
+	res := p.Sync().RequireError()
+
+	res.AssertStdoutContains("conflict (binary file, kept the project's version): logo.png")
+	if got := p.ReadFile("logo.png"); string(got) != string(binary("mine")) {
+		t.Errorf("logo.png = %q, want the project's bytes %q", got, binary("mine"))
+	}
+}
+
+func TestSync_BinaryFileChangedOnlyInTheProjectIsKept(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "one\n"})
+	tpl.WriteFile("logo.png", binary("v1"), 0644)
+	tpl.Commit("add logo", nil)
+	p := testutil.Create(t, tpl)
+	p.WriteFile("logo.png", binary("mine"), 0644)
+	tpl.Commit("v2", testutil.Files{"app.txt": "two\n"})
+
+	p.Sync().RequireOK()
+
+	if got := p.ReadFile("logo.png"); string(got) != string(binary("mine")) {
+		t.Errorf("logo.png = %q, want the project's bytes %q", got, binary("mine"))
+	}
+}
+
+func TestSync_NewTemplateInputTakesItsDefaultAndIsRecorded(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "name={{ .name }}\n"})
+	p := testutil.Create(t, tpl)
+	tpl.SetConfig(func(c *config.TemplateConfig) {
+		c.Templating.Inputs["owner"] = "nobody"
+	})
+	tpl.Commit("v2", testutil.Files{"app.txt": "name={{ .name }}\nowner={{ .owner }}\n"})
+
+	p.Sync().RequireOK().AssertStdoutContains("owner")
+
+	p.AssertFile("app.txt", "name=My App\nowner=nobody\n")
+	if got := p.SyncConfig().Inputs["owner"]; got != "nobody" {
+		t.Errorf("recorded input owner = %q, want the default %q", got, "nobody")
+	}
+}
+
+func TestSync_ConfigFlagSyncsTheProjectThatHoldsTheConfig(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "one\n"})
+	p := testutil.Create(t, tpl)
+	tpl.Commit("v2", testutil.Files{"app.txt": "two\n", "new.txt": "new\n"})
+	elsewhere := t.TempDir()
+
+	testutil.Run(t, elsewhere, "", "project", "sync", "--config", filepath.Join(p.Dir, config.SyncConfigFileName)).RequireOK()
+
+	p.AssertFile("app.txt", "two\n")
+	p.AssertFile("new.txt", "new\n")
+	entries, err := os.ReadDir(elsewhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("sync wrote %d entries into the working directory, want none", len(entries))
+	}
+}
+
+func TestSync_NewFileKeepsItsExecutableBit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are not meaningful on Windows")
+	}
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "one\n"})
+	p := testutil.Create(t, tpl)
+	tpl.WriteFile("run.sh", []byte("#!/bin/sh\necho hi\n"), 0755)
+	tpl.Commit("v2", nil)
+
+	p.Sync().RequireOK()
+
+	if got := p.Mode("run.sh"); got&0111 == 0 {
+		t.Errorf("run.sh mode = %v, want it executable", got)
+	}
+}
+
+func TestSync_TemplateThatIsNotAGitRepositoryFails(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Run(t, dir, "", "template", "new", "my-template").RequireOK()
+	testutil.Run(t, dir, "", "project", "create", "--quiet", "--template", "my-template", "--target", "out").RequireOK()
+	projectDir := filepath.Join(dir, "out", "my-project")
+	before, err := os.ReadFile(filepath.Join(projectDir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "README.md"), append(before, "mine\n"...), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := testutil.Run(t, projectDir, "", "project", "sync").RequireError()
+
+	if !strings.Contains(res.Err.Error(), "git") {
+		t.Errorf("error does not explain that the template must be a git repository: %v", res.Err)
+	}
+	after, _ := os.ReadFile(filepath.Join(projectDir, "README.md"))
+	if string(after) != string(before)+"mine\n" {
+		t.Errorf("sync changed README.md even though it failed")
 	}
 }
 

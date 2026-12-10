@@ -3,6 +3,8 @@ package git
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -178,8 +180,8 @@ func TestThreeWayMerge_Conflict_BothChangeSameLines(t *testing.T) {
 			if f.Status != MergeConflict {
 				t.Errorf("expected MergeConflict, got %d", f.Status)
 			}
-			if f.ConflictPath != "file.txt.sygkro-conflict" {
-				t.Errorf("conflict path = %q, want %q", f.ConflictPath, "file.txt.sygkro-conflict")
+			if f.Binary {
+				t.Error("a text conflict must not be reported as binary")
 			}
 		}
 	}
@@ -187,19 +189,19 @@ func TestThreeWayMerge_Conflict_BothChangeSameLines(t *testing.T) {
 		t.Error("file.txt not found in results")
 	}
 
-	// Apply and verify original is preserved, conflict file created
+	// Apply and verify the conflict is marked in the file itself
 	if err := ApplyMerge(ours, base, theirs, result); err != nil {
 		t.Fatalf("ApplyMerge failed: %v", err)
 	}
 
-	// Original should be untouched
-	original := readFileContent(t, filepath.Join(ours, "file.txt"))
-	if original != "line1\nuser_change\nline3\n" {
-		t.Errorf("original file was modified: %q", original)
+	if fileExists(filepath.Join(ours, "file.txt.sygkro-conflict")) {
+		t.Error("no separate conflict file should be written")
 	}
 
-	// Conflict file should exist with conflict markers
-	conflictContent := readFileContent(t, filepath.Join(ours, "file.txt.sygkro-conflict"))
+	conflictContent := readFileContent(t, filepath.Join(ours, "file.txt"))
+	if !strings.HasPrefix(conflictContent, "line1\n") || !strings.HasSuffix(conflictContent, "line3\n") {
+		t.Errorf("lines outside the conflict should be left alone: %q", conflictContent)
+	}
 	if !strings.Contains(conflictContent, "<<<<<<<") {
 		t.Error("conflict file missing <<<<<<< markers")
 	}
@@ -559,15 +561,12 @@ func TestThreeWayMerge_MultipleFiles_MixedOutcomes(t *testing.T) {
 		t.Error("clean.txt missing template change")
 	}
 
-	// conflict.txt original should be untouched
-	conflictOriginal := readFileContent(t, filepath.Join(ours, "conflict.txt"))
-	if conflictOriginal != "line1\nuser_change\nline3\n" {
-		t.Errorf("conflict.txt original modified: %q", conflictOriginal)
-	}
-
-	// conflict file should exist
-	if !fileExists(filepath.Join(ours, "conflict.txt.sygkro-conflict")) {
-		t.Error("conflict.txt.sygkro-conflict not created")
+	// conflict.txt should hold both sides between conflict markers
+	conflictMarked := readFileContent(t, filepath.Join(ours, "conflict.txt"))
+	for _, want := range []string{"<<<<<<< project", "user_change", "=======", ">>>>>>> template"} {
+		if !strings.Contains(conflictMarked, want) {
+			t.Errorf("conflict.txt is missing %q: %q", want, conflictMarked)
+		}
 	}
 
 	// newfile.txt should be created
@@ -710,7 +709,7 @@ func TestApplyMerge_ConflictFile(t *testing.T) {
 
 	result := &MergeResult{
 		Files: []MergeFileResult{
-			{RelPath: "file.txt", Status: MergeConflict, ConflictPath: "file.txt.sygkro-conflict"},
+			{RelPath: "file.txt", Status: MergeConflict},
 		},
 		HasConflict: true,
 	}
@@ -719,16 +718,132 @@ func TestApplyMerge_ConflictFile(t *testing.T) {
 		t.Fatalf("ApplyMerge failed: %v", err)
 	}
 
-	// Original preserved
-	original := readFileContent(t, filepath.Join(ours, "file.txt"))
-	if original != "line1\nuser\nline3\n" {
-		t.Errorf("original modified: %q", original)
+	// Both sides are in the file, between markers
+	conflictContent := readFileContent(t, filepath.Join(ours, "file.txt"))
+	for _, want := range []string{"<<<<<<< project", "user", "=======", "template", ">>>>>>> template"} {
+		if !strings.Contains(conflictContent, want) {
+			t.Errorf("conflicted file is missing %q: %q", want, conflictContent)
+		}
+	}
+}
+
+func TestApplyMerge_BinaryConflictKeepsProjectFile(t *testing.T) {
+	base := setupMergeDir(t, map[string]string{"logo.png": "\x89PNG\x00base"})
+	ours := setupMergeDir(t, map[string]string{"logo.png": "\x89PNG\x00ours"})
+	theirs := setupMergeDir(t, map[string]string{"logo.png": "\x89PNG\x00theirs"})
+
+	result, err := ThreeWayMerge(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("ThreeWayMerge failed: %v", err)
+	}
+	if !result.HasConflict || len(result.Files) != 1 || !result.Files[0].Binary {
+		t.Fatalf("expected one binary conflict, got %+v", result)
 	}
 
-	// Conflict file created
-	conflictContent := readFileContent(t, filepath.Join(ours, "file.txt.sygkro-conflict"))
-	if !strings.Contains(conflictContent, "<<<<<<<") {
-		t.Error("conflict file missing markers")
+	if err := ApplyMerge(ours, base, theirs, result); err != nil {
+		t.Fatalf("ApplyMerge failed: %v", err)
+	}
+	if got := readFileContent(t, filepath.Join(ours, "logo.png")); got != "\x89PNG\x00ours" {
+		t.Errorf("project file changed to %q", got)
+	}
+}
+
+func TestThreeWayMerge_BinaryTemplateOnlyChangeIsTakenWhole(t *testing.T) {
+	base := setupMergeDir(t, map[string]string{"logo.png": "\x89PNG\x00base"})
+	ours := setupMergeDir(t, map[string]string{"logo.png": "\x89PNG\x00base"})
+	theirs := setupMergeDir(t, map[string]string{"logo.png": "\x89PNG\x00theirs"})
+
+	result, err := ThreeWayMerge(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("ThreeWayMerge failed: %v", err)
+	}
+	if result.HasConflict {
+		t.Fatal("expected no conflict")
+	}
+	if err := ApplyMerge(ours, base, theirs, result); err != nil {
+		t.Fatalf("ApplyMerge failed: %v", err)
+	}
+	if got := readFileContent(t, filepath.Join(ours, "logo.png")); got != "\x89PNG\x00theirs" {
+		t.Errorf("project file = %q, want the template's bytes", got)
+	}
+}
+
+func TestThreeWayMerge_BothMadeTheSameChange(t *testing.T) {
+	base := setupMergeDir(t, map[string]string{"file.txt": "old\n"})
+	ours := setupMergeDir(t, map[string]string{"file.txt": "new\n"})
+	theirs := setupMergeDir(t, map[string]string{"file.txt": "new\n"})
+
+	result, err := ThreeWayMerge(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("ThreeWayMerge failed: %v", err)
+	}
+	if result.HasConflict || len(result.Files) != 0 {
+		t.Errorf("expected nothing to do, got %+v", result)
+	}
+}
+
+func TestMergeFile_FailureIsAnErrorNotAConflict(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "base")
+	ours := filepath.Join(dir, "ours")
+	theirs := filepath.Join(dir, "theirs")
+	// git merge-file refuses binary input and exits with a failure status.
+	for path, content := range map[string]string{base: "\x00a", ours: "\x00b", theirs: "\x00c"} {
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, hasConflict, err := mergeFile(base, ours, theirs)
+	if err == nil {
+		t.Fatalf("expected an error, got hasConflict=%v", hasConflict)
+	}
+}
+
+func TestApplyMerge_NewFileKeepsTemplateMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are not meaningful on Windows")
+	}
+	ours := t.TempDir()
+	theirs := setupMergeDir(t, map[string]string{"run.sh": "#!/bin/sh\n"})
+	if err := os.Chmod(filepath.Join(theirs, "run.sh"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	result := &MergeResult{Files: []MergeFileResult{{RelPath: "run.sh", Status: MergeNewFile}}}
+	if err := ApplyMerge(ours, t.TempDir(), theirs, result); err != nil {
+		t.Fatalf("ApplyMerge failed: %v", err)
+	}
+
+	info, err := os.Stat(filepath.Join(ours, "run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0755 {
+		t.Errorf("mode = %v, want 0755", info.Mode().Perm())
+	}
+}
+
+func TestUnresolvedConflicts(t *testing.T) {
+	marked := "a\n<<<<<<< project\nmine\n||||||| base\nold\n=======\ntheirs\n>>>>>>> template\nb\n"
+	base := setupMergeDir(t, map[string]string{"marked.txt": "x\n", "clean.txt": "x\n", "gone.txt": "x\n"})
+	theirs := setupMergeDir(t, map[string]string{"marked.txt": "x\n", "clean.txt": "x\n", "sub/also.txt": "x\n"})
+	ours := setupMergeDir(t, map[string]string{
+		"marked.txt":   marked,
+		"sub/also.txt": marked,
+		// Mentions a marker inside a line; not a marker line.
+		"clean.txt": "see <<<<<<< project for details\n",
+		// Not managed by the template, so not sygkro's to judge.
+		"unmanaged.txt": marked,
+	})
+
+	got, err := UnresolvedConflicts(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("UnresolvedConflicts failed: %v", err)
+	}
+	want := []string{"marked.txt", filepath.Join("sub", "also.txt")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("unresolved = %v, want %v", got, want)
 	}
 }
 

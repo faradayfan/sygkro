@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/faradayfan/sygkro/internal/config"
@@ -83,5 +84,48 @@ func TestProcessTemplateDir_SkipRender(t *testing.T) {
 	// Should be unchanged
 	if string(data) != content {
 		t.Errorf("skip render failed: got %q, want %q", string(data), content)
+	}
+}
+
+func TestRenderString_MissingInputIsAnError(t *testing.T) {
+	_, err := RenderString("owner={{ .owner }}", map[string]string{"name": "x"})
+	if err == nil {
+		t.Fatal("expected an error for an input with no value")
+	}
+	if !strings.Contains(err.Error(), "owner") {
+		t.Errorf("error does not name the input: %v", err)
+	}
+}
+
+func TestMatchPath(t *testing.T) {
+	cases := []struct {
+		pattern string
+		path    string
+		want    bool
+	}{
+		{"ci.yml", "ci.yml", true},
+		{"ci.yml", "sub/ci.yml", false},
+		{"*.yml", "ci.yml", true},
+		{"*.yml", "sub/ci.yml", false},
+		{"sub/*.yml", "sub/ci.yml", true},
+		{"sub/*.yml", "sub/deep/ci.yml", false},
+		{"**/*.yml", "ci.yml", true},
+		{"**/*.yml", "sub/ci.yml", true},
+		{"**/*.yml", "a/b/c/ci.yml", true},
+		{"**/*.yml", "a/b/c/ci.txt", false},
+		{".github/**", ".github/workflows/ci.yml", true},
+		{".github/**", ".github", true},
+		{".github/**", "docs/.github/x", false},
+		{"**/workflows/**", ".github/workflows/ci.yml", true},
+		{"a/**/z", "a/z", true},
+		{"a/**/z", "a/b/c/z", true},
+		{"a/**/z", "a/b/c", false},
+		{"**", "anything/at/all", true},
+		{"[", "[", false},
+	}
+	for _, tc := range cases {
+		if got := matchPath(tc.pattern, tc.path); got != tc.want {
+			t.Errorf("matchPath(%q, %q) = %v, want %v", tc.pattern, tc.path, got, tc.want)
+		}
 	}
 }

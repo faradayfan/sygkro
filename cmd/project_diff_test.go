@@ -47,3 +47,16 @@ func TestDiff_GitRefComparesAgainstAnotherBranch(t *testing.T) {
 	p.Diff().RequireOK().AssertStdoutContains("No differences found.")
 	p.Diff("--git-ref", "next").RequireOK().AssertStdoutContains("+next")
 }
+
+func TestDiff_AddedAndDeletedFilesHaveCleanHeaders(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"old.txt": "old\n", "keep.txt": "keep\n"})
+	p := testutil.Create(t, tpl)
+	tpl.Remove("old.txt")
+	tpl.Commit("v2", testutil.Files{"new.txt": "new\n"})
+
+	res := p.Diff().RequireOK()
+
+	res.AssertStdoutContains("diff --git upstream-template-old/new.txt upstream-template-new/new.txt")
+	res.AssertStdoutContains("diff --git upstream-template-old/old.txt upstream-template-new/old.txt")
+	res.AssertStdoutNotContains("sygkro-diff-")
+}
