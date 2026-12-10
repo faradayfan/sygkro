@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/faradayfan/sygkro/compare/v0.4.4...v0.5.0) (2026-12-10)
+
+
+### Features
+
+* mark sync conflicts in the file, handle binary files, add --input ([4d8b596](https://github.com/faradayfan/sygkro/commit/4d8b596791bd602bdaf302a325082b478bf3aa25))
+
+
+### Bug Fixes
+
+* clone local git templates and add scenario test harness ([2caf90b](https://github.com/faradayfan/sygkro/commit/2caf90bb0b628ebef19ac4623b3e323a92ead4a6))
+* update vulnerable dependencies and move to Go 1.27.5 ([ddfcb05](https://github.com/faradayfan/sygkro/commit/ddfcb051be68245c733c01d84fa68a035115f17a))
+
 ## [0.4.4](https://github.com/faradayfan/sygkro/compare/v0.4.3...v0.4.4) (2026-02-08)
 
 
