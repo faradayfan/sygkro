@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"regexp"
 	"testing"
 )
 
@@ -81,15 +80,6 @@ func TestPreprocessRawBlocks_MalformedMarkers(t *testing.T) {
 	}
 	if len(rawBlocks) != 0 {
 		t.Errorf("expected no raw blocks, got %d", len(rawBlocks))
-	}
-}
-
-func TestPreprocessRawBlocks_RegexError(t *testing.T) {
-	// Simulate regex error by passing an invalid pattern
-	// This is not possible via the exported API, but we can test the error path by copying the logic
-	_, err := regexp.Compile("[")
-	if err == nil {
-		t.Fatalf("expected regex compile error")
 	}
 }
 

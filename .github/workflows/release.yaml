@@ -18,13 +18,13 @@ jobs:
       release-version: ${{ steps.release.outputs.version }}
       tag-name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         id: release
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           config-file: .github/release/config.json
           manifest-file: .github/release/manifest.json
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: tag major and minor versions
         if: ${{ steps.release.outputs.release_created }}
         run: |
@@ -53,8 +53,8 @@ jobs:
       GIT_SHA: ${{ github.sha }}
       TAG_NAME: ${{ needs.release.outputs.tag-name }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: asdf-vm/actions/install@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: asdf-vm/actions/install@b7bcd026f18772e44fe1026d729e1611cc435d47 # v4.0.1
       - run: ./scripts/ci-setup.sh
       - run: ./scripts/ci-pre-build.sh
       - run: ./scripts/ci-build.sh

@@ -58,7 +58,7 @@ func TestCreate_PromptsForInputsInAlphabeticalOrder(t *testing.T) {
 	author := strings.Index(res.Stdout, "author (default: Nobody): ")
 	name := strings.Index(res.Stdout, "name (default: My App): ")
 	slug := strings.Index(res.Stdout, "slug (default: my-app): ")
-	if author < 0 || name < 0 || slug < 0 || !(author < name && name < slug) {
+	if author < 0 || name < 0 || slug < 0 || author > name || name > slug {
 		t.Errorf("prompts are missing or out of order:\n%s", res.Stdout)
 	}
 

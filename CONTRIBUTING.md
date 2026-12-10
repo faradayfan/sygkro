@@ -114,6 +114,21 @@ go mod download
 - Ensure Tests Pass:
   Run all tests with `go test ./...` before submitting your PR. This will be run automatically by the CI.
 
+- Checks on every pull request:
+  CI runs the checks below. You can run the same commands locally.
+
+  | Check             | Command                                                    |
+  | ----------------- | ---------------------------------------------------------- |
+  | Formatting        | `gofmt -l .` (prints nothing when the code is formatted)   |
+  | Tidy modules      | `go mod tidy -diff`                                        |
+  | Vet and tests     | `go vet ./...` and `go test -race ./...`                   |
+  | Lint              | `golangci-lint run` (configured in `.golangci.yml`)        |
+  | Vulnerabilities   | `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`    |
+  | Dependency review | Runs on GitHub only                                        |
+
+- Dependencies:
+  [Renovate](https://docs.renovatebot.com/) proposes dependency updates (`renovate.json`). It waits until a release is 14 days old, except for fixes for known vulnerabilities. In workflows, pin GitHub Actions to a full commit SHA with the version in a comment.
+
 - Describe Your Changes:
   In your pull request description, include:
 

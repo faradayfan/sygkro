@@ -9,8 +9,8 @@ func newProjectCmd() *cobra.Command {
 		Use:   "project",
 		Short: "Manage projects",
 		Long:  `Manage projects`,
-		Run: func(cmd *cobra.Command, args []string) {
-			cmd.Help()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return cmd.Help()
 		},
 	}
 

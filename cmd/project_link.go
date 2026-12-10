@@ -59,7 +59,7 @@ func newProjectLinkCmd() *cobra.Command {
 	projectLinkCmd.Flags().StringP("git-ref", "r", "", "Git reference (branch, tag, or commit SHA) to use for the template")
 	projectLinkCmd.Flags().StringArrayP("input", "i", nil, "Value for a template input as name=value; repeat for more inputs. Inputs set this way are not prompted for")
 	projectLinkCmd.Flags().BoolP("quiet", "q", false, "Accepts default values for all other inputs without prompting the user")
-	projectLinkCmd.MarkFlagRequired("template")
+	_ = projectLinkCmd.MarkFlagRequired("template") // only fails if the flag does not exist
 
 	return projectLinkCmd
 }
