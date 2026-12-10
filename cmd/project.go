@@ -18,7 +18,6 @@ func newProjectCmd() *cobra.Command {
 	projectCmd.AddCommand(newProjectSyncCmd())
 	projectCmd.AddCommand(newProjectLinkCmd())
 	projectCmd.AddCommand(newProjectDiffCmd())
-	projectCmd.AddCommand(newProjectBackfillCmd())
 
 	return projectCmd
 }

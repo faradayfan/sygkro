@@ -17,11 +17,20 @@ func newProjectSyncCmd() *cobra.Command {
 		4. Performs a 3-way merge for each file (base=old template, ours=project, theirs=new template).
 		5. Clean merges update project files. Conflicts are marked in the file and sync exits with an error.
 		6. Updates the sygkro.sync.yaml file with the new template version.
+
+		To change the value of a template input, pass --input name=value. The
+		project is re-rendered with the new value and the change is merged in
+		like a template change.
 	`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			inputs, err := cmd.Flags().GetStringArray("input")
+			if err != nil {
+				return err
+			}
 			return actions.Sync(actions.SyncOptions{
 				ConfigPath: cmd.Flag("config").Value.String(),
 				GitRef:     cmd.Flag("git-ref").Value.String(),
+				Inputs:     inputs,
 				Out:        cmd.OutOrStdout(),
 			})
 		},
@@ -29,6 +38,8 @@ func newProjectSyncCmd() *cobra.Command {
 
 	projectSyncCmd.Flags().StringP("config", "c", config.SyncConfigFileName, "Path to the sync config file")
 	projectSyncCmd.Flags().StringP("git-ref", "r", "", "Git reference to use (branch, tag, or commit SHA)")
+
+	projectSyncCmd.Flags().StringArrayP("input", "i", nil, "Change the value of a template input, as name=value; repeat for more inputs")
 
 	return projectSyncCmd
 }
