@@ -1,9 +1,9 @@
-// internal/git/git.go
 package git
 
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -54,35 +54,68 @@ func GetTemplateReferenceType(templateRef string) TemplateReferenceType {
 	return TemplateReferenceTypeUnknown
 }
 
-// GetTemplateDir takes a template reference and a separate reference parameter,
-// and returns a TemplateDirResult and an error.
+// GetTemplateDir fetches a template so that a project can be created from or
+// linked to it, and returns its local directory, commit and ref.
+//
 // Supported templateRef formats:
 //   - SSH clone URL: git@github.com:<repo-owner>/<repo>.git
 //   - HTTPS clone URL: https://github.com/<repo-owner>/<repo>.git
 //   - Simplified syntax: gh:<repo-owner>/<repo>
+//   - Path to a local directory
 //
-// The reference parameter specifies the branch, tag, or commit SHA to use. If it is an empty string,
-// no ref is specified so the default branch will be checked out.
+// The reference parameter specifies the branch, tag, or commit SHA to use. If
+// it is empty, the default branch is used.
+//
+// A local directory that is a git repository with at least one commit is
+// cloned like any remote, so the result reflects what is committed there and
+// the directory itself is never modified. Any other local directory is used in
+// place, with no commit or ref recorded.
 func GetTemplateDir(templateRef string, reference string) (*TemplateDirResult, error) {
-	var (
-		isCommit bool
-		isTag    bool
-	)
-	gitRef := reference
+	return fetchTemplateDir(templateRef, reference, false)
+}
 
-	templateRefType := GetTemplateReferenceType(templateRef)
+// GetTemplateDirForSync is GetTemplateDir with the template's full history, so
+// that both the previously synced commit and the latest one are available for
+// a 3-way merge.
+func GetTemplateDirForSync(templateRef string, reference string) (*TemplateDirResult, error) {
+	return fetchTemplateDir(templateRef, reference, true)
+}
 
-	switch templateRefType {
+// isCommittedGitRepo reports whether dir is the root of a git repository that
+// has at least one commit on its current HEAD.
+func isCommittedGitRepo(dir string) bool {
+	repo, err := git.PlainOpen(dir)
+	if err != nil {
+		return false
+	}
+	_, err = repo.Head()
+	return err == nil
+}
+
+func fetchTemplateDir(templateRef string, gitRef string, fullHistory bool) (*TemplateDirResult, error) {
+	isCommit := gitRef != "" && commitRegex.MatchString(gitRef)
+	isTag := false
+	isLocal := false
+
+	switch GetTemplateReferenceType(templateRef) {
 	case TemplateReferenceTypeUnknown:
 		return nil, fmt.Errorf("unsupported template reference format: %s", templateRef)
 	case TemplateReferenceTypeSimpleGH:
 		repoSpec := strings.TrimPrefix(templateRef, "gh:")
 		templateRef = fmt.Sprintf("git@github.com:%s.git", repoSpec)
 	case TemplateReferenceTypeLocalPath:
-		return &TemplateDirResult{
-			Path:    templateRef,
-			Cleanup: func() {},
-		}, nil
+		if !isCommittedGitRepo(templateRef) {
+			return &TemplateDirResult{
+				Path:    templateRef,
+				Cleanup: func() {},
+			}, nil
+		}
+		absPath, err := filepath.Abs(templateRef)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve template path %s: %w", templateRef, err)
+		}
+		templateRef = absPath
+		isLocal = true
 	}
 
 	tmpDir, err := os.MkdirTemp("", "sygkro-template-*")
@@ -105,26 +138,19 @@ func GetTemplateDir(templateRef string, reference string) (*TemplateDirResult, e
 		URL: templateRef,
 	}
 
-	// Determine if the provided ref is a commit SHA.
-	if gitRef != "" {
-		isCommit = commitRegex.MatchString(gitRef)
-		if isCommit {
-			// For commit checkout, we need full history.
-			cloneOpts.Depth = 0
-		} else {
-			// Assume it's a branch by default.
-			cloneOpts.ReferenceName = plumbing.NewBranchReferenceName(gitRef)
-			cloneOpts.SingleBranch = true
-			cloneOpts.Depth = 1
-		}
-	} else {
-		// If no ref is provided, perform a shallow clone of the default branch.
+	// A commit can be anywhere in history, and a sync needs the old commit as
+	// well as the new one, so both need a full clone. A local clone is cheap,
+	// so it is never made shallow.
+	if !fullHistory && !isCommit && !isLocal {
 		cloneOpts.Depth = 1
 	}
 
-	// print out clone options for debugging
+	if gitRef != "" && !isCommit {
+		// Assume it's a branch by default.
+		cloneOpts.ReferenceName = plumbing.NewBranchReferenceName(gitRef)
+		cloneOpts.SingleBranch = true
+	}
 
-	// Clone the repository.
 	repo, err := git.PlainClone(tmpDir, false, cloneOpts)
 	if err != nil && gitRef != "" && !isCommit {
 		// If branch clone fails, try assuming it's a tag.
@@ -137,105 +163,7 @@ func GetTemplateDir(templateRef string, reference string) (*TemplateDirResult, e
 	}
 
 	// If gitRef is a commit SHA, checkout that commit.
-	if gitRef != "" && isCommit {
-		wt, err := repo.Worktree()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get worktree: %w", err)
-		}
-		err = wt.Checkout(&git.CheckoutOptions{
-			Hash: plumbing.NewHash(gitRef),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to checkout commit %s: %w", gitRef, err)
-		}
-	}
-
-	// Use the cloned repository handle to get the HEAD commit SHA and ref.
-	head, err := repo.Head()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get HEAD commit: %w", err)
-	}
-	headRef := head.Name().String()
-	if isTag {
-		tagHead, err := repo.Tag(gitRef)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get tag %s: %w", gitRef, err)
-		}
-		headRef = tagHead.Name().String()
-	}
-	commitSHA := head.Hash().String()
-
-	success = true
-	return &TemplateDirResult{
-		Path:      tmpDir,
-		CommitSHA: commitSHA,
-		HeadRef:   headRef,
-		Cleanup:   cleanup,
-	}, nil
-}
-
-// GetTemplateDirForSync clones a template repository with full history so that
-// both old and new commits are available for 3-way merge during sync.
-// Unlike GetTemplateDir which uses shallow clones for speed, this always
-// fetches the complete history.
-func GetTemplateDirForSync(templateRef string, reference string) (*TemplateDirResult, error) {
-	var isTag bool
-	gitRef := reference
-
-	templateRefType := GetTemplateReferenceType(templateRef)
-
-	switch templateRefType {
-	case TemplateReferenceTypeUnknown:
-		return nil, fmt.Errorf("unsupported template reference format: %s", templateRef)
-	case TemplateReferenceTypeSimpleGH:
-		repoSpec := strings.TrimPrefix(templateRef, "gh:")
-		templateRef = fmt.Sprintf("git@github.com:%s.git", repoSpec)
-	case TemplateReferenceTypeLocalPath:
-		return &TemplateDirResult{
-			Path:    templateRef,
-			Cleanup: func() {},
-		}, nil
-	}
-
-	tmpDir, err := os.MkdirTemp("", "sygkro-template-sync-*")
-	if err != nil {
-		return nil, fmt.Errorf("failed to create temporary directory: %w", err)
-	}
-
-	cleanup := func() {
-		os.RemoveAll(tmpDir)
-	}
-
-	success := false
-	defer func() {
-		if !success {
-			cleanup()
-		}
-	}()
-
-	// Always clone with full history for sync operations.
-	cloneOpts := &git.CloneOptions{
-		URL: templateRef,
-	}
-
-	if gitRef != "" && !commitRegex.MatchString(gitRef) {
-		cloneOpts.ReferenceName = plumbing.NewBranchReferenceName(gitRef)
-		cloneOpts.SingleBranch = true
-	}
-
-	repo, err := git.PlainClone(tmpDir, false, cloneOpts)
-	if err != nil && gitRef != "" && !commitRegex.MatchString(gitRef) {
-		// If branch clone fails, try assuming it's a tag.
-		cloneOpts.ReferenceName = plumbing.NewTagReferenceName(gitRef)
-		repo, err = git.PlainClone(tmpDir, false, cloneOpts)
-		isTag = true
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to clone repository %s: %w", templateRef, err)
-	}
-
-	// If gitRef is a commit SHA, checkout that commit.
-	if gitRef != "" && commitRegex.MatchString(gitRef) {
+	if isCommit {
 		wt, err := repo.Worktree()
 		if err != nil {
 			return nil, fmt.Errorf("failed to get worktree: %w", err)
@@ -260,12 +188,11 @@ func GetTemplateDirForSync(templateRef string, reference string) (*TemplateDirRe
 		}
 		headRef = tagHead.Name().String()
 	}
-	commitSHA := head.Hash().String()
 
 	success = true
 	return &TemplateDirResult{
 		Path:      tmpDir,
-		CommitSHA: commitSHA,
+		CommitSHA: head.Hash().String(),
 		HeadRef:   headRef,
 		Cleanup:   cleanup,
 	}, nil
