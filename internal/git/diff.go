@@ -11,9 +11,17 @@ import (
 // and returns a unified diff showing only what changed in the template.
 // This is useful for previewing what a sync will bring in.
 //
-// templateDir should be a cloned repo with full history (use GetTemplateDirForSync).
+// repoDir should be a cloned repo with full history (use GetTemplateDirForSync).
 // oldVersion is the commit SHA of the previously synced template version.
-func ComputeTemplateDiff(templateDir string, oldVersion string, syncConfig *config.SyncConfig) (string, error) {
+// The template is read from the directory of the repository that syncConfig
+// names, or from its root.
+func ComputeTemplateDiff(repoDir string, oldVersion string, syncConfig *config.SyncConfig) (string, error) {
+	directory := syncConfig.Source.TemplateDirectory
+	templateDir, err := TemplateRoot(repoDir, directory)
+	if err != nil {
+		return "", err
+	}
+
 	// Render NEW template (current HEAD)
 	newTmpDir, err := os.MkdirTemp("", "sygkro-diff-new-*")
 	if err != nil {
@@ -33,10 +41,14 @@ func ComputeTemplateDiff(templateDir string, oldVersion string, syncConfig *conf
 	defer os.RemoveAll(oldTmpDir)
 
 	if oldVersion != "" {
-		if err := GitCheckout(templateDir, oldVersion); err != nil {
+		if err := GitCheckout(repoDir, oldVersion); err != nil {
 			return "", fmt.Errorf("failed to checkout old version %s: %w", oldVersion, err)
 		}
-		if err := RenderTemplateAtPath(templateDir, oldTmpDir, syncConfig.Inputs); err != nil {
+		oldTemplateDir, err := TemplateRoot(repoDir, directory)
+		if err != nil {
+			return "", fmt.Errorf("at the synced version %s: %w", oldVersion, err)
+		}
+		if err := RenderTemplateAtPath(oldTemplateDir, oldTmpDir, syncConfig.Inputs); err != nil {
 			return "", fmt.Errorf("failed to render old template: %w", err)
 		}
 	}

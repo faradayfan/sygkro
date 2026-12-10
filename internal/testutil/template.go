@@ -12,10 +12,17 @@ import (
 // render.
 const filesDirName = "{{ .slug }}"
 
-// Template is a sygkro template in its own git repository.
+// Template is a sygkro template in a git repository: at the root of its own
+// repository, or in a directory of a repository that holds several templates.
 type Template struct {
-	t   testing.TB
-	Dir string // Root of the template repository
+	t         testing.TB
+	Dir       string // Root of the template repository
+	Directory string // Directory of the template inside the repository; "" is the root
+}
+
+// root is the directory that holds the template's configuration file.
+func (tpl *Template) root() string {
+	return filepath.Join(tpl.Dir, filepath.FromSlash(tpl.Directory))
 }
 
 // TemplateOption adjusts the configuration NewTemplate writes.
@@ -41,8 +48,38 @@ func SkipRender(patterns ...string) TemplateOption {
 // the inputs name ("My App") and slug ("my-app").
 func NewTemplate(t testing.TB, files Files, opts ...TemplateOption) *Template {
 	t.Helper()
+	return NewTemplateIn(t, "", files, opts...)
+}
 
-	tpl := &Template{t: t, Dir: t.TempDir()}
+// NewTemplateIn is NewTemplate for a template that lives in directory inside
+// its repository, as templates in a repository of several templates do.
+func NewTemplateIn(t testing.TB, directory string, files Files, opts ...TemplateOption) *Template {
+	t.Helper()
+
+	tpl := &Template{t: t, Dir: t.TempDir(), Directory: directory}
+	Git(t, tpl.Dir, "init", "--quiet", "--initial-branch", "main")
+	tpl.scaffold(opts)
+	tpl.Commit("v1", files)
+
+	return tpl
+}
+
+// AddTemplate adds another template to the same repository, in directory, and
+// commits it. The returned template shares the repository with tpl.
+func (tpl *Template) AddTemplate(directory string, files Files, opts ...TemplateOption) *Template {
+	tpl.t.Helper()
+
+	added := &Template{t: tpl.t, Dir: tpl.Dir, Directory: directory}
+	added.scaffold(opts)
+	added.Commit("add template "+directory, files)
+
+	return added
+}
+
+// scaffold writes the template's configuration and its empty files directory.
+func (tpl *Template) scaffold(opts []TemplateOption) {
+	t := tpl.t
+	t.Helper()
 
 	cfg := config.TemplateConfig{
 		Name:        "test-template",
@@ -57,21 +94,16 @@ func NewTemplate(t testing.TB, files Files, opts ...TemplateOption) *Template {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	if err := os.MkdirAll(filepath.Join(tpl.root(), filesDirName), 0755); err != nil {
+		t.Fatalf("failed to create template files directory: %v", err)
+	}
 	if err := cfg.Write(tpl.configPath()); err != nil {
 		t.Fatalf("failed to write template config: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(tpl.Dir, filesDirName), 0755); err != nil {
-		t.Fatalf("failed to create template files directory: %v", err)
-	}
-
-	Git(t, tpl.Dir, "init", "--quiet", "--initial-branch", "main")
-	tpl.Commit("v1", files)
-
-	return tpl
 }
 
 func (tpl *Template) configPath() string {
-	return filepath.Join(tpl.Dir, config.TemplateConfigFileName)
+	return filepath.Join(tpl.root(), config.TemplateConfigFileName)
 }
 
 // Config returns the template configuration currently in the working tree.
@@ -104,13 +136,13 @@ func (tpl *Template) Write(path, content string) {
 // WriteFile is Write for arbitrary bytes and file modes.
 func (tpl *Template) WriteFile(path string, data []byte, mode os.FileMode) {
 	tpl.t.Helper()
-	writeFile(tpl.t, filepath.Join(tpl.Dir, filesDirName), path, data, mode)
+	writeFile(tpl.t, filepath.Join(tpl.root(), filesDirName), path, data, mode)
 }
 
 // Remove deletes a template file from the working tree, without committing.
 func (tpl *Template) Remove(path string) {
 	tpl.t.Helper()
-	if err := os.Remove(filepath.Join(tpl.Dir, filesDirName, filepath.FromSlash(path))); err != nil {
+	if err := os.Remove(filepath.Join(tpl.root(), filesDirName, filepath.FromSlash(path))); err != nil {
 		tpl.t.Fatalf("failed to remove template file %s: %v", path, err)
 	}
 }

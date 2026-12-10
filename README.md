@@ -97,6 +97,14 @@ You are prompted for each template input. To set inputs without a prompt, pass `
 sygkro project create --template <template-ref> --input name="My App" --input slug=my-app --quiet
 ```
 
+If the repository holds several templates, each in its own directory, name the one to use with `--directory`:
+
+```bash
+sygkro project create --template gh:owner/templates --directory aws-bootstrap
+```
+
+The directory is recorded in the project, so `project diff` and `project sync` keep using it. `project link` takes the same flag.
+
 Use `--git-ref` to create the project from a branch, tag or commit of the template. A project created from a tag or a commit stays pinned to it; pass `--git-ref` to `project sync` to move it.
 
 ### Linking an Existing Project to a Template
@@ -193,6 +201,20 @@ Everything inside the `{{ .slug }}` directory becomes the project. File contents
 
 Commit the template to a git repository before creating projects from it. Sync works from the template's commit history.
 
+A repository can hold one template at its root, as above, or several templates, each in its own directory with its own `sygkro.template.yaml`:
+
+```text
+templates/
+├── aws-bootstrap/
+│   ├── sygkro.template.yaml
+│   └── {{ .slug }}/
+└── web-app/
+    ├── sygkro.template.yaml
+    └── {{ .slug }}/
+```
+
+Projects name their template with `--directory`. All templates in a repository share its commit history, so a project's recorded template version can move forward on a sync that brings no changes, when the new commits only touched other templates.
+
 ### sygkro.template.yaml
 
 Defines the template's inputs with their defaults, and options:
@@ -230,6 +252,7 @@ Every project has a `.sygkro.sync.yaml`. Commit it with your project:
 ```yaml
 source:
   template_path: git@github.com:owner/repo.git
+  template_directory: aws-bootstrap   # only when the repository holds several templates
   template_name: my-template
   template_version: 3f2a9c1d...   # the template commit the project was last synced with
   template_tracking_ref: main     # the branch, tag or commit that sync follows

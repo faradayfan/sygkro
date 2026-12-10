@@ -34,6 +34,11 @@ func newProjectCreateCmd() *cobra.Command {
 				return err
 			}
 
+			directory, err := cmd.Flags().GetString("directory")
+			if err != nil {
+				return err
+			}
+
 			quietMode, err := cmd.Flags().GetBool("quiet")
 			if err != nil {
 				return err
@@ -47,6 +52,7 @@ func newProjectCreateCmd() *cobra.Command {
 			return actions.Create(actions.CreateOptions{
 				TemplateRef: templateRef,
 				GitRef:      gitRef,
+				Directory:   directory,
 				TargetDir:   targetDir,
 				Inputs:      inputs,
 				Quiet:       quietMode,
@@ -59,6 +65,7 @@ func newProjectCreateCmd() *cobra.Command {
 	projectCreateCmd.Flags().StringP("template", "s", "", "Path or Git repo reference to the template (required)")
 	projectCreateCmd.Flags().StringP("target", "t", ".", "Target directory for the new project")
 	projectCreateCmd.Flags().StringP("git-ref", "r", "", "Git reference (branch, tag, or commit SHA) to use for the template")
+	projectCreateCmd.Flags().StringP("directory", "d", "", "Directory of the template inside the repository, for a repository that holds several templates")
 	projectCreateCmd.Flags().StringArrayP("input", "i", nil, "Value for a template input as name=value; repeat for more inputs. Inputs set this way are not prompted for")
 	projectCreateCmd.Flags().BoolP("quiet", "q", false, "Accepts default values for all other inputs without prompting the user")
 	_ = projectCreateCmd.MarkFlagRequired("template") // only fails if the flag does not exist
