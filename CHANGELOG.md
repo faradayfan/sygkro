@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0](https://github.com/faradayfan/sygkro/compare/v0.5.0...v0.6.0) (2026-12-10)
+
+
+### Features
+
+* add --directory for repositories that hold several templates ([1228e09](https://github.com/faradayfan/sygkro/commit/1228e09277150e11ad2da2a9a6b0846298954c09))
+* add sync --input, keep the template's copy on binary conflicts, remove backfill stub ([db4d28d](https://github.com/faradayfan/sygkro/commit/db4d28d52b712d42a00ca0204bef0b26eb89b53f))
+
 ## [0.5.0](https://github.com/faradayfan/sygkro/compare/v0.4.4...v0.5.0) (2026-12-10)
 
 
