@@ -9,8 +9,8 @@ func newTemplateCmd() *cobra.Command {
 		Use:   "template",
 		Short: "Manage project templates",
 		Long:  `Manage project templates`,
-		Run: func(cmd *cobra.Command, args []string) {
-			cmd.Help()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return cmd.Help()
 		},
 	}
 
