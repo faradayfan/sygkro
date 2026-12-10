@@ -18,9 +18,10 @@ type Project struct {
 }
 
 type createConfig struct {
-	answers map[string]string
-	inputs  map[string]string
-	gitRef  string
+	answers      map[string]string
+	inputs       map[string]string
+	gitRef       string
+	versionRange string
 }
 
 // CreateOption adjusts how Create and Link run their command.
@@ -49,6 +50,13 @@ func GitRef(ref string) CreateOption {
 	}
 }
 
+// VersionRange passes --version-range to the command.
+func VersionRange(versionRange string) CreateOption {
+	return func(c *createConfig) {
+		c.versionRange = versionRange
+	}
+}
+
 // templateArgs builds the arguments and standard input shared by the create
 // and link commands.
 func templateArgs(tpl *Template, opts []CreateOption) (args []string, stdin string, cfg createConfig) {
@@ -62,6 +70,9 @@ func templateArgs(tpl *Template, opts []CreateOption) (args []string, stdin stri
 	}
 	if cfg.gitRef != "" {
 		args = append(args, "--git-ref", cfg.gitRef)
+	}
+	if cfg.versionRange != "" {
+		args = append(args, "--version-range", cfg.versionRange)
 	}
 	inputNames := make([]string, 0, len(cfg.inputs))
 	for name := range cfg.inputs {

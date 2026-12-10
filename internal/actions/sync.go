@@ -14,10 +14,11 @@ import (
 
 // SyncOptions configures Sync.
 type SyncOptions struct {
-	ConfigPath string    // Path to the project's sync config file
-	GitRef     string    // Template ref to sync to; overrides the tracked ref
-	Inputs     []string  // Input values to change, each as "name=value"
-	Out        io.Writer // Destination for messages; defaults to os.Stdout
+	ConfigPath   string    // Path to the project's sync config file
+	GitRef       string    // Template ref to sync to; overrides the tracked ref and stops following a version range
+	VersionRange string    // Version range to follow from now on, for example "^1.2"
+	Inputs       []string  // Input values to change, each as "name=value"
+	Out          io.Writer // Destination for messages; defaults to os.Stdout
 }
 
 // Sync brings template changes into a project with a 3-way merge per file:
@@ -44,18 +45,26 @@ func Sync(opts SyncOptions) error {
 	}
 	projectDir := filepath.Dir(opts.ConfigPath)
 
-	if opts.GitRef != "" {
-		syncConfig.Source.TemplateTrackingRef = opts.GitRef
+	recordedSource := syncConfig.Source
+	if err := trackRefOrRange(&syncConfig.Source, opts.GitRef, opts.VersionRange); err != nil {
+		return err
 	}
 
 	oldVersion := syncConfig.Source.TemplateVersion
 
 	// Clone with full history so we can access both old and new commits
-	templateDir, err := git.GetTemplateDirForSync(syncConfig.Source.TemplatePath, syncConfig.Source.TemplateTrackingRef)
+	templateDir, resolved, err := fetchTrackedTemplate(&syncConfig.Source)
 	if err != nil {
-		return fmt.Errorf("failed to clone template repository: %w", err)
+		return err
 	}
 	defer templateDir.Cleanup()
+
+	if resolved != nil {
+		fmt.Fprintf(out, "  template version %s matches the range %s\n", resolved.Version, syncConfig.Source.TemplateVersionRange)
+		if resolved.Newer != "" {
+			fmt.Fprintf(out, "  note: template version %s is available but outside the range %s\n", resolved.Newer, syncConfig.Source.TemplateVersionRange)
+		}
+	}
 
 	// Without a commit there is no way to tell what the template changed
 	// since the last sync, which is what a sync merges.
@@ -160,8 +169,8 @@ func Sync(opts SyncOptions) error {
 		}
 	}
 
-	if syncConfig.Source.TemplateVersion != templateDir.CommitSHA {
-		syncConfig.Source.TemplateVersion = templateDir.CommitSHA
+	syncConfig.Source.TemplateVersion = templateDir.CommitSHA
+	if syncConfig.Source != recordedSource {
 		configChanged = true
 	}
 	if configChanged {

@@ -19,6 +19,11 @@ type SourceConfig struct {
 	TemplateName        string `yaml:"template_name"`
 	TemplateVersion     string `yaml:"template_version"`
 	TemplateTrackingRef string `yaml:"template_tracking_ref"`
+	// TemplateVersionRange, when set, makes the project follow the template's
+	// version tags instead of a branch: each sync moves to the highest
+	// version that satisfies the range, and TemplateTrackingRef records the
+	// tag that was chosen.
+	TemplateVersionRange string `yaml:"template_version_range,omitempty"`
 }
 
 func (s *SyncConfig) Write(path string) error {

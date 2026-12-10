@@ -20,15 +20,18 @@ only template-side changes (not project customizations).
 	`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return actions.Diff(actions.DiffOptions{
-				ConfigPath: cmd.Flag("config").Value.String(),
-				GitRef:     cmd.Flag("git-ref").Value.String(),
-				Out:        cmd.OutOrStdout(),
+				ConfigPath:   cmd.Flag("config").Value.String(),
+				GitRef:       cmd.Flag("git-ref").Value.String(),
+				VersionRange: cmd.Flag("version-range").Value.String(),
+				Out:          cmd.OutOrStdout(),
 			})
 		},
 	}
 
 	projectDiffCmd.Flags().StringP("config", "c", config.SyncConfigFileName, "Path to the sync config file")
 	projectDiffCmd.Flags().StringP("git-ref", "r", "", "Git reference to use (branch, tag, or commit SHA)")
+	projectDiffCmd.Flags().String("version-range", "", `Compare against the highest version in this range (for example "^2") instead of what the project tracks`)
+	projectDiffCmd.MarkFlagsMutuallyExclusive("git-ref", "version-range")
 
 	return projectDiffCmd
 }
