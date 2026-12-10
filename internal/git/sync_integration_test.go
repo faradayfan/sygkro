@@ -252,16 +252,10 @@ func TestSyncIntegration_FullFlow(t *testing.T) {
 		t.Error("config.yaml: template's new timeout line not applied")
 	}
 
-	// src/main.go: original should be untouched (user's version)
-	mainContent := readFileContent(t, filepath.Join(projectDir, "src", "main.go"))
-	if !strings.Contains(mainContent, "hello world") {
-		t.Error("src/main.go: original file was modified (should be untouched on conflict)")
-	}
-
-	// src/main.go.sygkro-conflict should exist with conflict markers
-	conflictPath := filepath.Join(projectDir, "src", "main.go.sygkro-conflict")
-	if !fileExists(conflictPath) {
-		t.Fatal("src/main.go.sygkro-conflict was not created")
+	// src/main.go: the conflict is marked in the file itself
+	conflictPath := filepath.Join(projectDir, "src", "main.go")
+	if fileExists(conflictPath + ".sygkro-conflict") {
+		t.Error("no separate conflict file should be written")
 	}
 	conflictContent := readFileContent(t, conflictPath)
 	if !strings.Contains(conflictContent, "<<<<<<<") {
@@ -388,13 +382,14 @@ func TestSyncIntegration_FirstSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// README.md original preserved, conflict file created
+	// README.md keeps the project's text, with the template's beside it
+	// between conflict markers
 	readmeContent := readFileContent(t, filepath.Join(projectDir, "README.md"))
 	if !strings.Contains(readmeContent, "Existing project readme.") {
-		t.Error("original README.md was modified")
+		t.Error("README.md lost the project's content")
 	}
-	if !fileExists(filepath.Join(projectDir, "README.md.sygkro-conflict")) {
-		t.Error("README.md.sygkro-conflict not created")
+	if !strings.Contains(readmeContent, "<<<<<<< project") || !strings.Contains(readmeContent, ">>>>>>> template") {
+		t.Error("README.md has no conflict markers")
 	}
 
 	// New files added

@@ -21,6 +21,20 @@ type templateSource struct {
 	SubDir string
 }
 
+// absoluteTemplateRef returns templateRef as it should be recorded in a
+// project. A local path is made absolute so the project can find its template
+// from any working directory; other references are returned unchanged.
+func absoluteTemplateRef(templateRef string) (string, error) {
+	if git.GetTemplateReferenceType(templateRef) != git.TemplateReferenceTypeLocalPath {
+		return templateRef, nil
+	}
+	absPath, err := filepath.Abs(templateRef)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve template path %s: %w", templateRef, err)
+	}
+	return absPath, nil
+}
+
 // fetchTemplate resolves templateRef at gitRef, checks that it has the expected
 // layout and reads its configuration. The caller must call Cleanup.
 func fetchTemplate(templateRef, gitRef string) (*templateSource, error) {

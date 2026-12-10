@@ -16,6 +16,14 @@ func NewRootCmd() *cobra.Command {
 		Short: "Sygkro is a project templating and synchronization tool",
 		Long: `Sygkro is a project templating and synchronization tool that helps you manage your projects with ease.
 	It allows you to create, update any git project.`,
+		// Errors are printed once, by Execute.
+		SilenceErrors: true,
+		// By the time a command runs, its arguments and flags have parsed, so
+		// a failure from here on is not a usage mistake and the usage text
+		// would only bury the error.
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			cmd.SilenceUsage = true
+		},
 		Run: func(cmd *cobra.Command, args []string) {
 			cmd.Help()
 		},
@@ -30,7 +38,7 @@ func NewRootCmd() *cobra.Command {
 
 func Execute() {
 	if err := NewRootCmd().Execute(); err != nil {
-		fmt.Println(err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }

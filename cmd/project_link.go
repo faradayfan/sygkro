@@ -37,10 +37,16 @@ func newProjectLinkCmd() *cobra.Command {
 				return err
 			}
 
+			inputs, err := cmd.Flags().GetStringArray("input")
+			if err != nil {
+				return err
+			}
+
 			return actions.Link(actions.LinkOptions{
 				TemplateRef: templateRef,
 				GitRef:      gitRef,
 				TargetDir:   targetDir,
+				Inputs:      inputs,
 				Quiet:       quietMode,
 				In:          cmd.InOrStdin(),
 				Out:         cmd.OutOrStdout(),
@@ -51,7 +57,8 @@ func newProjectLinkCmd() *cobra.Command {
 	projectLinkCmd.Flags().StringP("template", "s", "", "Path or Git repo reference to the template (required)")
 	projectLinkCmd.Flags().StringP("target", "t", ".", "Target directory for the project to be linked to the template")
 	projectLinkCmd.Flags().StringP("git-ref", "r", "", "Git reference (branch, tag, or commit SHA) to use for the template")
-	projectLinkCmd.Flags().BoolP("quiet", "q", false, "Accepts default values for all inputs without prompting the user")
+	projectLinkCmd.Flags().StringArrayP("input", "i", nil, "Value for a template input as name=value; repeat for more inputs. Inputs set this way are not prompted for")
+	projectLinkCmd.Flags().BoolP("quiet", "q", false, "Accepts default values for all other inputs without prompting the user")
 	projectLinkCmd.MarkFlagRequired("template")
 
 	return projectLinkCmd

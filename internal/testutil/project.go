@@ -19,6 +19,7 @@ type Project struct {
 
 type createConfig struct {
 	answers map[string]string
+	inputs  map[string]string
 	gitRef  string
 }
 
@@ -31,6 +32,13 @@ type CreateOption func(*createConfig)
 func Answers(answers map[string]string) CreateOption {
 	return func(c *createConfig) {
 		c.answers = answers
+	}
+}
+
+// Inputs passes each value to the command as an --input name=value flag.
+func Inputs(inputs map[string]string) CreateOption {
+	return func(c *createConfig) {
+		c.inputs = inputs
 	}
 }
 
@@ -52,16 +60,27 @@ func templateArgs(tpl *Template, opts []CreateOption) (args []string, stdin stri
 	if cfg.gitRef != "" {
 		args = append(args, "--git-ref", cfg.gitRef)
 	}
+	inputNames := make([]string, 0, len(cfg.inputs))
+	for name := range cfg.inputs {
+		inputNames = append(inputNames, name)
+	}
+	sort.Strings(inputNames)
+	for _, name := range inputNames {
+		args = append(args, "--input", name+"="+cfg.inputs[name])
+	}
 
 	if cfg.answers == nil {
 		return append(args, "--quiet"), "", cfg
 	}
 
-	// Prompts come in alphabetical order of the input name. An empty line
-	// keeps the default.
+	// Prompts come in alphabetical order of the input name, skipping inputs
+	// given with --input. An empty line keeps the default.
 	inputs := tpl.Config().Templating.Inputs
 	keys := make([]string, 0, len(inputs))
 	for key := range inputs {
+		if _, given := cfg.inputs[key]; given {
+			continue
+		}
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
@@ -83,7 +102,10 @@ func Create(t testing.TB, tpl *Template, opts ...CreateOption) *Project {
 	args = append([]string{"project", "create", "--target", target}, args...)
 	Run(t, target, stdin, args...).RequireOK()
 
-	slug := cfg.answers["slug"]
+	slug := cfg.inputs["slug"]
+	if slug == "" {
+		slug = cfg.answers["slug"]
+	}
 	if slug == "" {
 		slug = tpl.Config().Templating.Inputs["slug"]
 	}
@@ -100,6 +122,12 @@ func NewProject(t testing.TB, files Files) *Project {
 		p.Write(path, content)
 	}
 	return p
+}
+
+// NewProjectAt wraps an existing project directory.
+func NewProjectAt(t testing.TB, dir string) *Project {
+	t.Helper()
+	return &Project{t: t, Dir: dir}
 }
 
 // Link runs "project link" in the project against tpl.
@@ -243,22 +271,35 @@ func (p *Project) AssertNoFile(path string) {
 	}
 }
 
-// AssertConflict reports a test failure unless a conflict file was written
-// next to the given project file and holds conflict markers. It returns the
-// conflict file's content.
+// conflictMarkers are the lines sygkro writes around a conflicting region.
+var conflictMarkers = []string{"<<<<<<< project", "=======", ">>>>>>> template"}
+
+// AssertConflict reports a test failure unless the project file holds
+// conflict markers. It returns the file's content.
 func (p *Project) AssertConflict(path string) string {
 	p.t.Helper()
-	conflictPath := path + ".sygkro-conflict"
-	data, err := os.ReadFile(p.path(conflictPath))
+	data, err := os.ReadFile(p.path(path))
 	if err != nil {
-		p.t.Errorf("conflict file %s: %v", conflictPath, err)
+		p.t.Errorf("project file %s: %v", path, err)
 		return ""
 	}
 	content := string(data)
-	for _, marker := range []string{"<<<<<<< project", "=======", ">>>>>>> template"} {
+	for _, marker := range conflictMarkers {
 		if !strings.Contains(content, marker) {
-			p.t.Errorf("conflict file %s has no %q marker:\n%s", conflictPath, marker, content)
+			p.t.Errorf("project file %s has no %q marker:\n%s", path, marker, content)
 		}
 	}
 	return content
+}
+
+// AssertNoConflictMarkers reports a test failure if the project file holds any
+// conflict marker.
+func (p *Project) AssertNoConflictMarkers(path string) {
+	p.t.Helper()
+	content := p.Read(path)
+	for _, marker := range conflictMarkers {
+		if strings.Contains(content, marker) {
+			p.t.Errorf("project file %s has a %q marker:\n%s", path, marker, content)
+		}
+	}
 }

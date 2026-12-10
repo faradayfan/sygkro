@@ -15,7 +15,7 @@ func newProjectSyncCmd() *cobra.Command {
 		2. Clones the template repository with full history.
 		3. Renders the template at both the old and new versions.
 		4. Performs a 3-way merge for each file (base=old template, ours=project, theirs=new template).
-		5. Clean merges update project files. Conflicts create .sygkro-conflict files.
+		5. Clean merges update project files. Conflicts are marked in the file and sync exits with an error.
 		6. Updates the sygkro.sync.yaml file with the new template version.
 	`,
 		RunE: func(cmd *cobra.Command, args []string) error {

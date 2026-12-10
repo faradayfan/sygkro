@@ -51,3 +51,14 @@ func TestLink_MissingTargetDirectoryFails(t *testing.T) {
 
 	testutil.Run(t, t.TempDir(), "", "project", "link", "--quiet", "--template", tpl.Dir, "--target", "does-not-exist").RequireError()
 }
+
+func TestLink_InputFlagSetsValues(t *testing.T) {
+	tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "{{ .name }}\n"})
+	p := testutil.NewProject(t, nil)
+
+	p.Link(tpl, testutil.Inputs(map[string]string{"name": "Linked"})).RequireOK()
+
+	if got := p.SyncConfig().Inputs["name"]; got != "Linked" {
+		t.Errorf("recorded input name = %q, want %q", got, "Linked")
+	}
+}

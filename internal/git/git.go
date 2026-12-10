@@ -53,11 +53,16 @@ func gitDiff(current string, ideal string) (string, error) {
 	}
 	stdOut, _ := runCommand(current, "git", args...)
 
-	oldProject := fmt.Sprintf("upstream-template-old%s", current)
-	newProject := fmt.Sprintf("upstream-template-new%s", ideal)
-
-	fixedDiff := strings.ReplaceAll(stdOut, oldProject, "upstream-template-old")
-	fixedDiff = strings.ReplaceAll(fixedDiff, newProject, "upstream-template-new")
+	// git names each side "<prefix><directory>/<file>". Strip the temporary
+	// directories so headers read "<prefix>/<file>". An added or deleted file
+	// has no counterpart, and git then puts the other side's directory after
+	// this side's prefix, so every combination is stripped.
+	fixedDiff := stdOut
+	for _, prefix := range []string{"upstream-template-old", "upstream-template-new"} {
+		for _, dir := range []string{current, ideal} {
+			fixedDiff = strings.ReplaceAll(fixedDiff, prefix+dir, prefix)
+		}
+	}
 
 	return fixedDiff, nil
 }

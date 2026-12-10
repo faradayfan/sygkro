@@ -14,7 +14,8 @@ type LinkOptions struct {
 	TemplateRef string    // Path or git reference of the template
 	GitRef      string    // Branch, tag or commit SHA of the template to use
 	TargetDir   string    // Existing project directory to link
-	Quiet       bool      // Accept every input's default without prompting
+	Inputs      []string  // Input values as "name=value"; these are not prompted for
+	Quiet       bool      // Accept the default of every other input without prompting
 	In          io.Reader // Source of prompted answers; defaults to os.Stdin
 	Out         io.Writer // Destination for messages; defaults to os.Stdout
 }
@@ -29,23 +30,33 @@ func Link(opts LinkOptions) error {
 		return fmt.Errorf("target directory %s does not exist", opts.TargetDir)
 	}
 
-	tmpl, err := fetchTemplate(opts.TemplateRef, opts.GitRef)
+	provided, err := parseInputFlags(opts.Inputs)
+	if err != nil {
+		return err
+	}
+
+	templateRef, err := absoluteTemplateRef(opts.TemplateRef)
+	if err != nil {
+		return err
+	}
+
+	tmpl, err := fetchTemplate(templateRef, opts.GitRef)
 	if err != nil {
 		return err
 	}
 	defer tmpl.Cleanup()
 
-	inputs, err := collectInputs(tmpl.Config.Templating.Inputs, opts.Quiet, inOrStdin(opts.In), out)
+	inputs, err := collectInputs(tmpl.Config.Templating.Inputs, provided, opts.Quiet, inOrStdin(opts.In), out)
 	if err != nil {
 		return err
 	}
 
 	syncConfig := config.SyncConfig{
 		Source: config.SourceConfig{
-			TemplatePath:        opts.TemplateRef,
+			TemplatePath:        templateRef,
 			TemplateName:        tmpl.Config.Name,
 			TemplateVersion:     tmpl.CommitSHA,
-			TemplateTrackingRef: trackingRefFromHead(tmpl.HeadRef),
+			TemplateTrackingRef: trackingRef(tmpl.HeadRef, tmpl.CommitSHA),
 		},
 		Inputs: inputs,
 	}

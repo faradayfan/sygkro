@@ -84,7 +84,7 @@ sygkro project create --template <template-ref> --target <target-directory>
 - `<template-ref>`:
   A local path or remote Git repository reference. Supported formats:
 
-  > Template must be a git repository, and must have a clean working tree.
+  > A template should be a git repository. A local template is read at its last commit, so uncommitted changes are not used. A local directory that is not a git repository can be used to create a project, but that project cannot be synced.
 
   - Path: `/path/to/local/template`
   - Simplified syntax: `gh:owner/repo`
@@ -93,6 +93,14 @@ sygkro project create --template <template-ref> --target <target-directory>
 
 - `<target-directory>`:
   The directory where the project will be created (defaults to the current directory).
+
+You are prompted for each template input. To set inputs without a prompt, pass `--input name=value` (repeat it for more inputs). Add `--quiet` to accept the default for every input you did not set:
+
+```bash
+sygkro project create --template <template-ref> --input name="My App" --input slug=my-app --quiet
+```
+
+Use `--git-ref` to create the project from a branch, tag or commit of the template. A project created from a tag or a commit stays pinned to it; pass `--git-ref` to `project sync` to move it.
 
 #### Linking an Existing Project to a Template
 
@@ -106,7 +114,7 @@ Similar to project creation, `<template-ref>` can be a local path or remote Git 
 
 #### Viewing Differences
 
-To compare your project with its original template (based on the metadata in `.sygkro.sync.yaml`):
+To see what the template has changed since your project was last synced with it:
 
 ```bash
 sygkro project diff
@@ -115,9 +123,10 @@ sygkro project diff
 This command:
 
 1. Loads the sync metadata from `.sygkro.sync.yaml`.
-2. Clones the template repository at the tracked commit.
-3. Re-renders the template using the stored inputs into a temporary “ideal” state.
-4. Computes a unified diff between the ideal output and the current project.
+2. Fetches the template and renders it twice with your stored inputs: at the version your project was last synced with, and at the latest version of the ref it tracks.
+3. Prints a unified diff between the two.
+
+Only the template's changes are shown, not your own edits, and nothing in your project is changed. Use `--git-ref` to compare against another branch, tag or commit.
 
 #### Syncing Projects with Template Changes
 
@@ -130,16 +139,52 @@ sygkro project sync
 This command:
 
 1. Loads the sync metadata from `.sygkro.sync.yaml`.
-2. Clones the template repository at the tracked commit.
-3. Re-renders the template using the stored inputs into a temporary “ideal” state.
-4. Computes a unified diff between the ideal output and the current project.
-5. Applies the diff to your project directory, updating files as necessary.
-6. Updates the `.sygkro.sync.yaml` file with the new template commit SHA.
+2. Fetches the template and renders it at the version your project was last synced with (the base) and at the latest version of the ref it tracks.
+3. Merges each file three ways: the base, your project's file and the template's new file. Your edits are kept wherever the template did not change the same lines.
+4. Updates `.sygkro.sync.yaml` with the new template commit SHA.
+
+What sync does with each file:
+
+- **Changed only in the template:** your file is updated.
+- **Changed only in your project:** your file is left alone.
+- **Changed in both, in different places:** the changes are merged.
+- **Changed in both, in the same place:** the file is left with conflict markers around that place, and sync exits with an error naming the file:
+
+  ```text
+  <<<<<<< project
+  your lines
+  ||||||| base
+  the lines as they were at the last sync
+  =======
+  the template's lines
+  >>>>>>> template
+  ```
+
+  Edit the file to resolve the conflict, as you would after a `git merge`. The new template version is already recorded, so resolving the markers completes the sync. Sync will not run again while a file still holds these markers.
+- **A binary file changed in both:** reported as a conflict, and your version is kept.
+- **New in the template:** added to your project, with its file mode.
+- **Deleted in the template:** reported, and kept in your project.
+
+If the template has gained an input since your project was created, sync gives it the template's default, records it in `.sygkro.sync.yaml` and tells you. Use `--git-ref` to sync to another branch, tag or commit, and `--config` to sync a project other than the one in the current directory.
 
 ### Configuration Files
 
 - Template Configuration:
-  Stored as `.sygkro.template.yaml` in a template directory. Defines the schema for template inputs and options (e.g. files to skip rendering).
+  Stored as `sygkro.template.yaml` in a template directory. Defines the template's inputs with their defaults, and options:
+
+  ```yaml
+  name: my-template
+  templating:
+    inputs:
+      name: My App
+      slug: my-app
+  options:
+    skip_render:
+      - "**/*.png"
+      - ".github/workflows/**"
+  ```
+
+  Every input a template file uses must be defined here; an undefined input is an error. Files matching a `skip_render` pattern are copied as they are, which is what you want for files whose own syntax uses `{{ }}`, such as GitHub Actions workflows. Patterns are matched against the path inside the template's `{{ .slug }}` directory; `*` matches within one path segment and `**` matches any number of segments.
 
 - Sync Metadata:
   Generated projects include a `.sygkro.sync.yaml` file that stores:
