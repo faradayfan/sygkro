@@ -5,70 +5,106 @@
     "helpers:pinGitHubActionDigests",
     "customManagers:githubActionsVersions"
   ],
-  "schedule": ["before 9am on monday"],
+  "schedule": [
+    "before 9am on monday"
+  ],
   "prHourlyLimit": 0,
-  "labels": ["dependencies"],
+  "labels": [
+    "dependencies"
+  ],
   "semanticCommits": "enabled",
   "minimumReleaseAge": "14 days",
   "internalChecksFilter": "strict",
-  "postUpdateOptions": ["gomodTidy"],
+  "postUpdateOptions": [
+    "gomodTidy"
+  ],
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
-    "labels": ["dependencies", "security"]
+    "labels": [
+      "dependencies",
+      "security"
+    ]
   },
   "packageRules": [
     {
       "description": "Pinning an action to a commit keeps the version already in use, so the waiting period for new releases does not apply.",
-      "matchUpdateTypes": ["pin", "pinDigest"],
+      "matchUpdateTypes": [
+        "pin",
+        "pinDigest"
+      ],
       "minimumReleaseAge": "0 days"
     },
     {
       "description": "Go modules are compiled into the binary, so their updates are fix(deps) commits and each merge produces a patch release.",
-      "matchManagers": ["gomod"],
+      "matchManagers": [
+        "gomod"
+      ],
       "semanticCommitType": "fix"
     },
     {
       "description": "One weekly pull request for minor and patch Go module updates. Major updates get their own.",
-      "matchManagers": ["gomod"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "go modules"
     },
     {
       "description": "GitHub Actions are build tooling and not part of the binary, so their updates are chore(deps) commits and produce no release.",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
       "semanticCommitType": "chore"
     },
     {
       "description": "One weekly pull request for minor, patch and digest updates of GitHub Actions. Major updates get their own.",
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["pin", "pinDigest", "minor", "patch", "digest"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "pin",
+        "pinDigest",
+        "minor",
+        "patch",
+        "digest"
+      ],
       "groupName": "github actions"
     },
     {
-      "description": "Tools pinned in .tool-versions and in workflow *_VERSION variables are not part of the binary: chore(deps), no release.",
-      "matchManagers": ["asdf", "custom.regex"],
+      "description": "Tools pinned in devbox.json and in workflow *_VERSION variables are not part of the binary: chore(deps), no release.",
+      "matchManagers": [
+        "devbox",
+        "custom.regex"
+      ],
       "semanticCommitType": "chore"
     },
     {
       "description": "One weekly pull request for minor and patch tool updates.",
-      "matchManagers": ["asdf", "custom.regex"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "devbox",
+        "custom.regex"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "dev tools"
     },
     {
-      "description": "The Go standard library is compiled into the binary, so a toolchain update is a fix(deps) commit. Renovate leaves the go directive in go.mod alone unless rangeStrategy is bump. Go patch releases are usually security releases, so wait 3 days instead of 14.",
-      "matchManagers": ["gomod"],
-      "matchDepNames": ["go"],
-      "matchDepTypes": ["golang"],
+      "description": "The Go standard library is compiled into the binary, so a toolchain update is a fix(deps) commit. Renovate leaves the go directive in go.mod alone unless rangeStrategy is bump. Go patch releases are usually security releases, so wait 3 days instead of 14. CI and releases build with the version in go.mod; the go package in devbox.json only has to be able to fetch it.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchDepTypes": [
+        "golang"
+      ],
       "rangeStrategy": "bump",
-      "groupName": "go toolchain",
-      "semanticCommitType": "fix",
-      "minimumReleaseAge": "3 days"
-    },
-    {
-      "description": "Update the Go version in .tool-versions in the same pull request as go.mod so the two do not drift.",
-      "matchManagers": ["asdf"],
-      "matchDepNames": ["golang"],
       "groupName": "go toolchain",
       "semanticCommitType": "fix",
       "minimumReleaseAge": "3 days"

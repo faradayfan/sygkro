@@ -1,152 +1,121 @@
 # Contributing to sygkro
 
-> IMPORTANT!!!: THIS PROJECT IS LICENSED UNDER THE MIT LICENSE. BY CONTRIBUTING, YOU AGREE THAT YOUR CONTRIBUTIONS WILL BE LICENSED UNDER THE MIT LICENSE OUTLINED IN THE [LICENSE FILE](LICENSE.md).
+Thank you for your interest in contributing to sygkro. Bug reports, feature requests and pull requests are all welcome.
 
-Thank you for your interest in contributing to sygkro! We welcome contributions of all kinds—from bug reports and feature requests to pull requests with code improvements. This document provides guidelines to help you get started and ensure that your contributions align with our project’s goals and coding standards.
+By contributing, you agree that your contributions are licensed under the MIT License in the [LICENSE file](LICENSE.md).
 
-## Table of Contents
+- [Reporting issues](#reporting-issues)
+- [Setting up](#setting-up)
+- [Making a change](#making-a-change)
+- [Tests](#tests)
+- [Commit messages](#commit-messages)
+- [Pull requests](#pull-requests)
+- [Dependencies](#dependencies)
+- [Releases](#releases)
 
-- [Contributing to sygkro](#contributing-to-sygkro)
-  - [Table of Contents](#table-of-contents)
-  - [Reporting Issues](#reporting-issues)
-  - [Code Contributions](#code-contributions)
-    - [Getting Started](#getting-started)
-    - [Branching and Commit Messages](#branching-and-commit-messages)
-    - [Pull Request Guidelines](#pull-request-guidelines)
-    - [Communication](#communication)
-    - [License](#license)
+## Reporting issues
 
-## Reporting Issues
+- Search the existing issues first.
+- For a bug, include what you ran, what you expected, what happened, and the output of `sygkro version`, your OS and your Git version.
+- For a security vulnerability, do not open an issue. See [SECURITY.md](SECURITY.md).
 
-- **Search First:** Before opening a new issue, please search the existing issues to see if your problem or feature request has already been reported.
-- **Provide Details:** When reporting a bug or suggesting a feature, include:
-  - A clear description of the issue.
-  - Steps to reproduce the problem (if applicable).
-  - Expected and actual behavior.
-  - Relevant environment details (e.g., OS, Go version, Git configuration).
-- **Screenshots and Logs:** Attach screenshots, logs, or error messages to help us understand the issue.
+## Setting up
 
-## Code Contributions
-
-We appreciate your help improving sygkro. Here’s how to get started:
-
-### Getting Started
-
-1. **Fork the Repository:**  
-   Fork the sygkro repository on GitHub.
-
-2. **Clone Your Fork Locally:**
+You need [Go](https://go.dev/) (the version in `go.mod`, or any recent Go, which fetches that version by itself) and Git. That is enough to build and test:
 
 ```bash
-git clone https://github.com/yourusername/sygkro.git
+git clone https://github.com/<your-username>/sygkro.git
 cd sygkro
+go build ./...
+go test ./...
 ```
 
-3. Install Dependencies and setup git hooks:
+### Optional: Devbox
+
+The repository has a [Devbox](https://www.jetify.com/devbox) configuration (`devbox.json`) with the tool versions CI uses: Go, golangci-lint, actionlint and lefthook. With Devbox installed:
 
 ```bash
-asdf install
-lefthook install
-go mod download
+devbox shell        # a shell with the tools on PATH
+devbox run check    # every check CI runs, except the vulnerability scan
 ```
 
-4. **Create a Feature Branch:**
+### Optional: git hooks
 
-```bash
- git checkout -b feature/your-feature-name
+[lefthook](https://lefthook.dev/) hooks check the commit message, run `gofmt` and `go vet` before a commit, and run the short tests before a push. Install them with `lefthook install` (or `devbox run hooks`).
+
+## Making a change
+
+1. Fork the repository and create a branch with a descriptive name.
+2. Make your change. Follow the patterns already in the code, and run `gofmt`.
+3. Add or update tests.
+4. Update the README if behaviour that users see has changed.
+5. Open a pull request.
+
+For a large change, open an issue first to discuss it.
+
+## Tests
+
+Behaviour you can see from the command line is tested with scenario tests in `cmd/`. A scenario builds a real template repository, creates a real project from it and runs the real commands, using the helpers in `internal/testutil`:
+
+```go
+func TestSync_MergesNonOverlappingEdits(t *testing.T) {
+    tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "a\nb\nc\nd\ne\n"})
+    p := testutil.Create(t, tpl)
+    p.Write("app.txt", "a-mine\nb\nc\nd\ne\n")
+    tpl.Commit("v2", testutil.Files{"app.txt": "a\nb\nc\nd\ne-theirs\n"})
+
+    p.Sync().RequireOK()
+
+    p.AssertFile("app.txt", "a-mine\nb\nc\nd\ne-theirs\n")
+}
 ```
 
-5. **Make Your Changes:**  
-   Implement your feature or bug fix. Ensure your code adheres to the project’s coding standards.
+Tests run offline and ignore your global git configuration. Scenario tests change the working directory, so they must not call `t.Parallel()`. `go test -short ./...` skips the one test that builds the binary.
 
-6. **Write Tests:**  
-   Add or update tests to cover your changes. Ensure all tests pass before submitting your pull request.
+## Commit messages
 
-   Behaviour you can see from the command line is tested with scenario tests in `cmd/`. A scenario builds a real template repository, creates a real project from it and runs the real commands, using the helpers in `internal/testutil`:
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). The changelog and the next version number are generated from them, so the format matters:
 
-   ```go
-   func TestSync_MergesNonOverlappingEdits(t *testing.T) {
-       tpl := testutil.NewTemplate(t, testutil.Files{"app.txt": "a\nb\nc\nd\ne\n"})
-       p := testutil.Create(t, tpl)
-       p.Write("app.txt", "a-mine\nb\nc\nd\ne\n")
-       tpl.Commit("v2", testutil.Files{"app.txt": "a\nb\nc\nd\ne-theirs\n"})
+```text
+<type>(<optional scope>): <description>
+```
 
-       p.Sync().RequireOK()
+| Type                                                                | Effect on the next release                    |
+| ------------------------------------------------------------------- | --------------------------------------------- |
+| `fix`                                                               | Patch release                                 |
+| `feat`                                                              | Minor release                                 |
+| `feat!`, `fix!` (a breaking change)                                 | Minor release before 1.0, major release after |
+| `docs`, `style`, `refactor`, `perf`, `test`, `chore`, `ci`, `build` | No release by themselves                      |
 
-       p.AssertFile("app.txt", "a-mine\nb\nc\nd\ne-theirs\n")
-   }
-   ```
+Pull requests are merged by rebase, so every commit in the pull request lands on `main` and needs a valid message.
 
-   Tests run offline and ignore your global git configuration. Scenario tests change the working directory, so they must not call `t.Parallel()`. `go test -short ./...` skips the one test that builds the binary.
+## Pull requests
 
-### Branching and Commit Messages
+CI runs these checks on every pull request. You can run the same commands locally:
 
-> This project uses lefthook to perform commit and branch name validation. Please ensure you have it installed and configured correctly.
+| Check             | Command                                                  |
+| ----------------- | -------------------------------------------------------- |
+| Formatting        | `gofmt -l .` (prints nothing when the code is formatted) |
+| Tidy modules      | `go mod tidy -diff`                                      |
+| Vet and tests     | `go vet ./...` and `go test -race ./...`                 |
+| Lint              | `golangci-lint run` (configured in `.golangci.yml`)      |
+| Vulnerabilities   | `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`  |
+| Dependency review | Runs on GitHub only                                      |
 
-- Branch Naming:
-  Use descriptive branch names, e.g., fix/issue-123 or feature/add-sync-diff.
+In the description, say what you changed and why, and link any issue it fixes. Keep each pull request to one change.
 
-- Commit Messages:
-  Write clear, concise commit messages. We recommend following the Conventional Commits standard:
-  - feat: A new feature.
-  - fix: A bug fix.
-  - docs: Documentation changes.
-  - style: Formatting or style changes (no code change).
-  - refactor: Code refactoring without feature changes.
-  - test: Adding or modifying tests.
+## Dependencies
 
-> Conventional commits are used to generate the changelog and versioning. Please follow the format strictly.
-> For more information, see [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+[Renovate](https://docs.renovatebot.com/) proposes dependency updates (`renovate.json`). It waits until a release is 14 days old, except for fixes for known vulnerabilities. In workflows, pin GitHub Actions to a full commit SHA with the version in a comment.
 
-- Coding Style Guidelines
+## Releases
 
-- Formatting:
-  Run `gofmt` on your code before submitting a pull request.
+Releases are automated with [release-please](https://github.com/googleapis/release-please):
 
-- Idiomatic Go:
-  Write clear, idiomatic Go code. Follow existing patterns in the project.
+1. Every push to `main` opens or updates a release pull request with the next version and the changelog.
+2. Merging that pull request creates the tag and a draft release.
+3. The release workflow tests the code, builds the binaries with `scripts/build-release.sh`, attests their provenance, attaches them and their checksums to the draft, and publishes it.
 
-- Documentation:
-  Update or add documentation/comments as needed to explain your changes.
+If the build fails, the release stays a draft. Fix the cause and re-run the failed jobs of that workflow run.
 
-### Pull Request Guidelines
-
-- Ensure Tests Pass:
-  Run all tests with `go test ./...` before submitting your PR. This will be run automatically by the CI.
-
-- Checks on every pull request:
-  CI runs the checks below. You can run the same commands locally.
-
-  | Check             | Command                                                    |
-  | ----------------- | ---------------------------------------------------------- |
-  | Formatting        | `gofmt -l .` (prints nothing when the code is formatted)   |
-  | Tidy modules      | `go mod tidy -diff`                                        |
-  | Vet and tests     | `go vet ./...` and `go test -race ./...`                   |
-  | Lint              | `golangci-lint run` (configured in `.golangci.yml`)        |
-  | Vulnerabilities   | `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`    |
-  | Dependency review | Runs on GitHub only                                        |
-
-- Dependencies:
-  [Renovate](https://docs.renovatebot.com/) proposes dependency updates (`renovate.json`). It waits until a release is 14 days old, except for fixes for known vulnerabilities. In workflows, pin GitHub Actions to a full commit SHA with the version in a comment.
-
-- Describe Your Changes:
-  In your pull request description, include:
-
-  - What changes you made.
-  - Why these changes are necessary.
-  - Any relevant issue numbers (e.g., "Fixes #123").
-
-- Keep It Focused:
-  Try to keep each pull request focused on a single change or feature.
-
-### Communication
-
-- Discuss Before Large Changes:
-  If you’re planning significant changes or new features, open an issue or join our discussion forum to gather feedback before starting.
-
-- Be Respectful and Constructive:
-  We value a collaborative and welcoming community. Please be respectful in all interactions.
-
-### License
-
-By contributing to sygkro, you agree that your contributions will be licensed under the MIT License.
+Be respectful and constructive in all interactions.

@@ -1,79 +1,76 @@
 # sygkro
 
-> This project is in early development
+> This project is in early development. Until 1.0, commands and file formats can change between minor versions.
 
-**sygkro** is a project templating and synchronization tool written in Go inspired by [Cookiecutter](https://github.com/cookiecutter/cookiecutter) and [Cruft](https://github.com/cruft/cruft). It helps you create, manage, and update projects based on customizable templates, keeping your projects in sync with evolving boilerplate over time.
+**sygkro** is a project templating and synchronization tool written in Go, inspired by [Cookiecutter](https://github.com/cookiecutter/cookiecutter) and [Cruft](https://github.com/cruft/cruft). It creates projects from templates and keeps them in sync as the template changes, merging template updates with your own edits.
 
-## Table of Contents
-
-- [sygkro](#sygkro)
-  - [Table of Contents](#table-of-contents)
-  - [Features](#features)
-  - [Installation](#installation)
-    - [Prerequisites](#prerequisites)
-    - [Building from Source](#building-from-source)
-    - [Usage](#usage)
-      - [Creating a New Template](#creating-a-new-template)
-      - [Creating a New Project](#creating-a-new-project)
-      - [Linking an Existing Project to a Template](#linking-an-existing-project-to-a-template)
-      - [Viewing Differences](#viewing-differences)
-      - [Syncing Projects with Template Changes](#syncing-projects-with-template-changes)
-    - [Configuration Files](#configuration-files)
-    - [Git \& Diff Integration](#git--diff-integration)
-    - [Contributing](#contributing)
-    - [License](#license)
+- [Features](#features)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Writing a template](#writing-a-template)
+- [The sync file](#the-sync-file)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
 ## Features
 
-- **Project Templating:**  
-  Create new project templates with default configurations and sample files.
-- **Project Generation:**  
-  Generate new projects from templates (local or Git-based) using customizable inputs.
-- **Diff & Sync:**  
-  Compare your project against its originating template with a Git-style diff.
-- **Git Integration:**  
-  Clone template repositories via SSH or HTTPS, using simplified syntax (e.g. `gh:owner/repo`), and track template versions using commit SHAs.
+- **Create projects from templates.** A template is a git repository, local or remote, with inputs you fill in when you create a project.
+- **Keep projects in sync.** When the template changes, `sygkro project sync` merges the changes into your project three ways, so your own edits are kept.
+- **See what changed first.** `sygkro project diff` shows what the template changed since your last sync.
+- **Adopt a template later.** `sygkro project link` connects an existing project to a template.
 
 ## Installation
 
-### Prerequisites
+sygkro needs [Git](https://git-scm.com/) on your `PATH`, configured for the template repositories you use (SSH or HTTPS).
 
-- [Go](https://golang.org/) 1.27+
-- Git (configured for SSH and/or HTTPS)
+### Download a release
 
-### Building from Source
-
-Clone the repository:
+Each [release](https://github.com/faradayfan/sygkro/releases) has binaries for Linux (amd64, arm64), macOS (amd64, arm64) and Windows (amd64), and a `checksums.txt`. For example, on Linux amd64:
 
 ```bash
-git clone https://github.com/faraday/sygkro.git
+curl -LO https://github.com/faradayfan/sygkro/releases/latest/download/sygkro_linux_amd64
+curl -LO https://github.com/faradayfan/sygkro/releases/latest/download/checksums.txt
+sha256sum --check --ignore-missing checksums.txt
+install -m 0755 sygkro_linux_amd64 /usr/local/bin/sygkro
+```
+
+Release binaries carry signed build provenance. With the [GitHub CLI](https://cli.github.com/) you can check that a binary was built by this repository's release workflow:
+
+```bash
+gh attestation verify sygkro_linux_amd64 --repo faradayfan/sygkro
+```
+
+### Install with Go
+
+With [Go](https://go.dev/) 1.27 or later:
+
+```bash
+go install github.com/faradayfan/sygkro@latest
+```
+
+### Build from source
+
+```bash
+git clone https://github.com/faradayfan/sygkro.git
 cd sygkro
+go build -o sygkro .
 ```
 
-Build the binary:
+## Usage
 
-```bash
-go build -o sygkro ./main.go
+```text
+sygkro template new <name>     Create a new template
+sygkro project create          Create a project from a template
+sygkro project link            Link an existing project to a template
+sygkro project diff            Show what the template changed since the last sync
+sygkro project sync            Merge the template's changes into the project
+sygkro version                 Print the version
 ```
 
-Optionally, move the sygkro binary into your PATH.
+Run any command with `--help` for its flags.
 
-### Usage
-
-sygkro is organized into several subcommands for managing templates and projects.
-
-#### Creating a New Template
-
-Generate a new project template directory with default configuration:
-
-sygkro template new `<template-name>`
-
-This command creates a directory named `<template-name>` containing:
-
-- A default `.sygkro.template.yaml` configuration file.
-- A `README` with templating examples.
-
-#### Creating a New Project
+### Creating a New Project
 
 Generate a new project from an existing template:
 
@@ -102,7 +99,7 @@ sygkro project create --template <template-ref> --input name="My App" --input sl
 
 Use `--git-ref` to create the project from a branch, tag or commit of the template. A project created from a tag or a commit stays pinned to it; pass `--git-ref` to `project sync` to move it.
 
-#### Linking an Existing Project to a Template
+### Linking an Existing Project to a Template
 
 To link an existing project directory to a template:
 
@@ -112,7 +109,7 @@ sygkro project link --template <template-ref> --target <project-directory>
 
 Similar to project creation, `<template-ref>` can be a local path or remote Git repository reference. `<project-directory>` is the path to the existing project you want to link. This command will create a `.sygkro.sync.yaml` file in the project directory to track the template source and inputs used. Once linked, you can use the `sygkro project diff` to view differences and the `sygkro project sync` command to synchronize the project with the template.
 
-#### Viewing Differences
+### Viewing Differences
 
 To see what the template has changed since your project was last synced with it:
 
@@ -128,7 +125,7 @@ This command:
 
 Only the template's changes are shown, not your own edits, and nothing in your project is changed. Use `--git-ref` to compare against another branch, tag or commit.
 
-#### Syncing Projects with Template Changes
+### Syncing Projects with Template Changes
 
 To update your project with changes from the template:
 
@@ -167,48 +164,82 @@ What sync does with each file:
 
 If the template has gained an input since your project was created, sync gives it the template's default, records it in `.sygkro.sync.yaml` and tells you. Use `--git-ref` to sync to another branch, tag or commit, and `--config` to sync a project other than the one in the current directory.
 
-### Configuration Files
+## Writing a template
 
-- Template Configuration:
-  Stored as `sygkro.template.yaml` in a template directory. Defines the template's inputs with their defaults, and options:
+Create a starting point with:
 
-  ```yaml
-  name: my-template
-  templating:
-    inputs:
-      name: My App
-      slug: my-app
-  options:
-    skip_render:
-      - "**/*.png"
-      - ".github/workflows/**"
-  ```
+```bash
+sygkro template new <template-name>
+```
 
-  Every input a template file uses must be defined here; an undefined input is an error. Files matching a `skip_render` pattern are copied as they are, which is what you want for files whose own syntax uses `{{ }}`, such as GitHub Actions workflows. Patterns are matched against the path inside the template's `{{ .slug }}` directory; `*` matches within one path segment and `**` matches any number of segments.
+This creates a directory with this layout:
 
-- Sync Metadata:
-  Generated projects include a `.sygkro.sync.yaml` file that stores:
-  - Source: The original template reference and tracking commit SHA.
-  - Inputs: The values used when generating the project.
-  - Options: Additional options affecting diff/sync behavior.
+```text
+<template-name>/
+├── sygkro.template.yaml    the template's inputs and options
+└── {{ .slug }}/            the files of the project
+    └── README.md
+```
 
-### Git & Diff Integration
+Everything inside the `{{ .slug }}` directory becomes the project. File contents, file names and directory names are rendered with Go's [text/template](https://pkg.go.dev/text/template) syntax, with the inputs as values: `{{ .name }}` is replaced with the value of the `name` input.
 
-sygkro leverages Git to:
+Commit the template to a git repository before creating projects from it. Sync works from the template's commit history.
 
-- Clone template repositories:
-  Supports SSH and HTTPS URLs, as well as a simplified gh: syntax.
+### sygkro.template.yaml
 
-- Version Tracking:
-  Uses the HEAD commit SHA from the cloned template as the template version in the sync metadata.
+Defines the template's inputs with their defaults, and options:
 
-- Computing Diffs:
-  Re-renders the template into a temporary “ideal” state and computes a unified diff between that state and your current project directory.
+```yaml
+name: my-template
+templating:
+  inputs:
+    name: My App
+    slug: my-app
+options:
+  skip_render:
+    - "**/*.png"
+    - ".github/workflows/**"
+```
 
-### Contributing
+Every input a template file uses must be defined here; an undefined input is an error. Files matching a `skip_render` pattern are copied as they are, which is what you want for files whose own syntax uses `{{ }}`, such as GitHub Actions workflows. Patterns are matched against the path inside the template's `{{ .slug }}` directory; `*` matches within one path segment and `**` matches any number of segments.
 
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on contributing to sygkro.
+### Keeping part of a file unrendered
 
-### License
+To keep `{{ }}` in part of a file as it is, wrap that part in `no_render` markers. The markers are removed and the text between them is copied unchanged:
+
+```text
+{{/* no_render:start */}}
+run: echo ${{ github.sha }}
+{{/* no_render:end */}}
+```
+
+To leave a whole file unrendered, list it under `skip_render`.
+
+## The sync file
+
+Every project has a `.sygkro.sync.yaml`. Commit it with your project:
+
+```yaml
+source:
+  template_path: git@github.com:owner/repo.git
+  template_name: my-template
+  template_version: 3f2a9c1d...   # the template commit the project was last synced with
+  template_tracking_ref: main     # the branch, tag or commit that sync follows
+inputs:
+  name: My App
+  slug: my-app
+```
+
+`sygkro project sync` updates `template_version`. The inputs are the values the project was created with.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## License
 
 This project is licensed under the MIT License. See [LICENSE.md](LICENSE.md) for details.
