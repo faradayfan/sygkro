@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/faradayfan/sygkro/compare/v0.7.0...v0.7.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/go-git/go-git/v5 to v5.19.4 ([f396104](https://github.com/faradayfan/sygkro/commit/f39610418afcde84f0734c040f92dc7d0bdbae22))
+* **deps:** update module golang.org/x/net to v0.64.0 [security] ([841c338](https://github.com/faradayfan/sygkro/commit/841c338cbe3b1ea294c1b739eab8af2443d5c733))
+
 ## [0.7.0](https://github.com/faradayfan/sygkro/compare/v0.6.0...v0.7.0) (2026-12-10)
 
 
